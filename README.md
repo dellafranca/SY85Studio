@@ -36,3 +36,31 @@ Tested with Yamaha SY85 firmware 1.10 and Ableton Live 12 Suite on Windows. Othe
 ## Licence
 
 Independent open-source project licensed under [GNU AGPLv3](LICENSE). Not affiliated with Yamaha Corporation. Provided as-is.
+
+## Screenshots
+
+### Performance editor
+
+![Four-layer Performance editor](docs/screenshots/performance.png)
+
+### Voice editor
+
+![Voice editor and envelope graph](docs/screenshots/voice.png)
+
+### Multi mixer
+
+![16-channel Multi mixer](docs/screenshots/multi.png)
+
+### Effects
+
+![Voice effects](docs/screenshots/voice-effects.png)
+
+![Performance effects](docs/screenshots/performance-effects.png)
+
+### Ableton Live integration
+
+![Ableton Voice](docs/screenshots/ableton-voice.png)
+
+![Ableton Performance](docs/screenshots/ableton-performance.png)
+
+![Ableton Multi](docs/screenshots/ableton-multi.png)
