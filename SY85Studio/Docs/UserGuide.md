@@ -1,4 +1,4 @@
-# SY85 Studio — User guide (1.0.0 private candidate)
+# SY85 Studio — User guide (1.0.0)
 
 This Windows editor is designed for the physical Yamaha SY85. It is not a software recreation of its sample ROM or sound engine. It provides a standalone application and **one** VST3 audio effect for a stereo hardware return. No separate helper installation is needed. See QuickStart.txt for the first-time setup.
 
@@ -94,6 +94,6 @@ Librarian collects patches locally; supported import/export uses SYX. Do not pub
 
 ## 12. Community project
 
-Independent personal project, provided as-is. No promise of support, bug fixes, release schedule or compatibility with untested hosts/hardware. Back up before editing. Public release and dependency/asset clearance are pending. SY85 and Yamaha identify the compatible instrument; this is not a Yamaha product.
+Independent personal project, provided as-is. No promise of support, bug fixes, release schedule or compatibility with untested hosts/hardware. Back up before editing. Public releases are available through GitHub. SY85 and Yamaha identify the compatible instrument; this is not a Yamaha product.
 
 Click the SY85 STUDIO title for About information. This independent, unofficial editor is not affiliated with, endorsed by or sponsored by Yamaha Corporation. Original project code: AGPL-3.0-only; see ProjectLicense.md.

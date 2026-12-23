@@ -1,4 +1,4 @@
-# SY85 Studio 1.0.0 — release candidate
+# SY85 Studio 1.0.0 —
 
 Independent Windows x64 editor/librarian for the physical Yamaha SY85.
 Standalone and **one** audio-track VST3; its native MIDI helper is bundled
@@ -18,7 +18,7 @@ v0.99 incorporates those fixes; see [release candidate notes](V099.md).
 v0.99.1 adds offline runtime prerequisite handling; see [V0991.md](V0991.md).
 v0.99.1 subsequently passed maintainer host/Sandbox installer and portable standalone tests.
 The 1.0.0 private candidate replaces historical SysEx test captures with deterministic synthetic fixtures and corrects the developer installation checker; see [V100-RC.md](V100-RC.md).
-The original outlined SY85 branding was restored at the maintainer’s request. The final Windows build and smoke tests are required before publishing.
+The original outlined SY85 branding was restored at the maintainer’s request. Published builds are available through GitHub Releases.
 
 Original project code: AGPL-3.0-only ([licence information](Docs/ProjectLicense.md)).
 Independent, unofficial Yamaha SY85 editor; not affiliated with, endorsed by or sponsored by Yamaha Corporation.

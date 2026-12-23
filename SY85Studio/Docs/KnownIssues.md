@@ -1,4 +1,4 @@
-# Known limitations — 1.0.0 release candidate
+# Known limitations — 1.0.0
 
 - Windows x64; hardware-tested on the maintainer’s SY85 firmware 1.10 with UMC404HD and Ableton Live 12 Suite. No claims yet for other DAWs, macOS, Linux or other Yamaha models.
 - One editor per physical synth. Automatic helper runs privately and requires existing MIDI interface input/output. The physical synth generates sound.
