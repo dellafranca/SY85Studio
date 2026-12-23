@@ -1,9 +1,38 @@
-﻿# SY85 Studio
+# SY85 Studio
 
-An independent Windows standalone editor, librarian and VST3 integration for the Yamaha SY85 synthesizer.
+**A modern editor, librarian and DAW companion for the Yamaha SY85.**
 
-[Download SY85 Studio](https://github.com/dellafranca/SY85Studio/releases)
+[![Download](https://img.shields.io/badge/Download-Windows_x64-blue)](https://github.com/dellafranca/SY85Studio/releases/latest) [![Release](https://img.shields.io/github/v/release/dellafranca/SY85Studio)](https://github.com/dellafranca/SY85Studio/releases)
 
-[Documentation](SY85Studio/README.md) | [Licence](LICENSE)
+## Features
 
-Licensed under GNU AGPLv3. Not affiliated with Yamaha Corporation.
+- Voice and Performance editing
+- Graphical envelopes and keyboard ranges
+- 16-part Multi/Song mixer
+- Effects editing with supported parameter mappings
+- Patch browser and librarian
+- SysEx import and export
+- MIDI diagnostics and device information
+- Standalone and VST3 integration
+- Supported DAW project recall and automation
+
+## Download
+
+[Download the latest release](https://github.com/dellafranca/SY85Studio/releases/latest)
+
+Windows x64 installer, portable edition, source code and SHA-256 checksums.
+
+## Compatibility
+
+Tested with Yamaha SY85 firmware 1.10 and Ableton Live 12 Suite on Windows. Other DAWs remain unverified. The physical SY85 generates the sound; this is not an emulator.
+
+## Documentation
+
+- [Quick Start](SY85Studio/Docs/QuickStart.txt)
+- [User Guide](SY85Studio/Docs/UserGuide.md)
+- [Known Limitations](SY85Studio/Docs/KnownIssues.md)
+- [Build Instructions](SY85Studio/BUILD.md)
+
+## Licence
+
+Independent open-source project licensed under [GNU AGPLv3](LICENSE). Not affiliated with Yamaha Corporation. Provided as-is.
