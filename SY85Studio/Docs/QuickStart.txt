@@ -1,0 +1,75 @@
+SY85 STUDIO — QUICK START
+=======================
+
+For Windows x64. You need a physical Yamaha SY85 and a working MIDI/audio
+interface. The editor controls the synth; the actual sound comes from its
+audio outputs. Use just one editor instance per instrument.
+
+CONNECT YOUR SYNTH
+  Interface MIDI OUT -> SY85 MIDI IN
+  SY85 MIDI OUT -> Interface MIDI IN
+  SY85 audio L/R -> interface line inputs L/R
+  Controller -> PC by MIDI or USB, if used
+Keep volume low while connecting. Back up your hardware patches and Songs.
+For SysEx, use the correct MIDI receive/device number (device 1 is the normal
+editor workflow). If receive fails, check cables and the synth's MIDI
+receive / bulk protection settings using the Yamaha manual.
+
+STANDALONE
+  1. Quit your DAW and any visible MIDI Setup helper.
+  2. Launch SY85 Studio.exe.
+  3. In Options > Audio/MIDI Settings choose your audio device, stereo inputs
+     and outputs and MIDI input/output to the SY85. Do not create MIDI loops.
+     Or select Direct SysEx mode in MIDI Diagnostics and choose the ports.
+  4. Open Browser, select a Voice, play the hardware and move Filter cutoff.
+     Green Live editing means the editor has hardware authority.
+  5. Use Patch Actions to receive, save or send the current edit buffer.
+     Keep permanent hardware STORE operations deliberate.
+
+ABLETON LIVE: VOICE / PERFORMANCE (RECOMMENDED)
+  Close standalone. Create one MIDI track and add Ableton External Instrument.
+  Set MIDI To to your interface MIDI output and the SY85 receive channel
+  (channel 1 in the tested setup). Set Audio From to the stereo interface
+  inputs connected to the SY85. Add SY85 Studio VST3 AFTER External Instrument
+  on the same track. Arm the track or use Monitor In. Avoid double monitoring.
+  Open MIDI Diagnostics > MIDI Setup if needed, select the interface MIDI
+  In and Out, leave Key monitor Off, Connect, then Hide. Live sends notes;
+  the editor handles SysEx via its bundled helper. Use only one editor.
+  Select Voice or Performance, play and edit. Save the Live Set for recall.
+  A separate MIDI track and stereo audio return also work if preferred.
+
+ABLETON LIVE: MULTITIMBRAL SETUP
+  Create one MIDI track per required part, routing MIDI To the interface
+  and corresponding SY85 channel. Set Monitor In (or arm with Auto).
+  Create one stereo audio track from the interface inputs, Monitor In,
+  Audio To Main. Insert SY85 Studio once on that audio track. Configure
+  MIDI Setup as above. Do not duplicate the audio return or editor.
+
+MULTI
+  Stop the SY85 sequencer. Select the intended Song number. Confirm matching
+  Song on physical synth if prompted. Receive/Refresh to read hardware.
+  Reopening a saved Multi Set in the VST now attempts to restore its Song
+  and supported mixer settings automatically. Stop playback/recording on
+  the SY85 first and leave it untouched during recall; the editor issues
+  STOP, verifies the Song number/name, sends only supported mixer values
+  when necessary, then reads back. It cannot independently read transport
+  status. Allow up to two minutes after the MIDI connection is ready.
+  If recall fails, the saved values remain local; some hardware fields may
+  have changed before an interruption. No automatic retry on reconnect.
+  Copy diagnostics, check the physical Song, and Apply saved mixer only
+  after confirming the intended Song. Do not apply to another Song.
+  If pan or sound is unexpected, check both Dry switches and FX source/send.
+
+IF SOMETHING DOES NOT WORK
+  MIDI Diagnostics -> MIDI Setup; ensure correct ports, Connect, Hide.
+  On a reconnect with different hardware, local patch retained is intentional.
+  Choose RECEIVE to replace local edits from device or Send to Edit Buffer
+  to apply the local patch, only after checking you are on the intended slot.
+  The physical keyboard graphic is not a test of note playback from a DAW.
+  Copy MIDI Diagnostics before reselecting if project recall fails.
+  Read UserGuide.md and KnownIssues.md for details. No support commitment.
+
+This is an independent, unofficial editor and librarian for the Yamaha SY85.
+It is not affiliated with, endorsed by or sponsored by Yamaha Corporation.
+Original project code: AGPL-3.0-only; see ProjectLicense.md and ThirdPartyNotices.md.
+Click the SY85 STUDIO title for About information.

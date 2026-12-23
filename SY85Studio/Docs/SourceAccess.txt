@@ -1,0 +1,15 @@
+SY85 Studio 1.0.0 — corresponding source
+
+Download SY85Studio-v1.0.0-source.zip from the same release location as
+SY85Studio-v1.0.0-win-x64-setup.exe and
+SY85Studio-v1.0.0-win-x64-portable.zip. It contains project source, the
+audited JUCE/ASIO source inputs, build/installation scripts and notices.
+Verify SHA256SUMS.txt before use. No binary-identical rebuild is promised.
+
+Extract source, open PowerShell in SY85Studio, and run:
+
+powershell.exe -ExecutionPolicy Bypass -File .\Build.ps1 -Configuration Release -JuceDir (Resolve-Path "..\Dependencies\JUCE").Path -AsioSdkDir (Resolve-Path "..\Dependencies\ASIO").Path -SkipPackage
+
+Visual Studio 2026 with C++ tools and CMake is required. See BUILD.md for
+packaging and the separate Microsoft runtime and Inno Setup tools.
+Project code is AGPL-3.0-only; dependencies retain their respective terms.

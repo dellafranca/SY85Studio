@@ -1,0 +1,5 @@
+# v0.93 — user hardware test record
+
+The maintainer tested the Windows standalone and the Ableton Live 12 audio-track VST3 with his physical SY85 and UMC404HD. The build displayed v0.93.0. The checks reported as working included fine adjustment, undo/redo, Multi Song catalogue, live mixer verification, FX Send slider and normal Voice/Performance operation. The bundled helper and the one audio VST3 worked. The Multi pan problem was traced to the dry output routing: with the two dry switches enabled, the physical instrument could be heard/panned without relying on FX send. No general acoustic guarantee was inferred from the MIDI report alone.
+
+Two recall behaviours remained incomplete: reconnecting did not resume live editing until selecting a patch again; reopening an Ableton project restored the editor's saved Voice/values but did not initially restore that Voice in the hardware. The physical patch had to be explicitly reselected/restored. These are the v0.94 focus. The user requested renaming the VST from SY85 Studio Audio to SY85 Studio.

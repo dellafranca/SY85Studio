@@ -1,0 +1,84 @@
+from pathlib import Path
+import json
+root=Path(__file__).resolve().parents[1]
+cpp=(root/'Source/Plugin.cpp').read_text()
+bridge=(root/'Bridge/NativeBridge.cpp').read_text()
+cmake=(root/'CMakeLists.txt').read_text()
+effects=(root/'Source/EffectsPanel.h').read_text()
+panel=(root/'Source/PerformancePanel.h').read_text()
+picker=(root/'Source/SlotPicker.h').read_text()
+assert 'VERSION 0.93.0' in cmake
+assert 'PLUGIN_CODE Sy85 FORMATS ${SY85_STANDALONE_FORMATS}' in cmake and 'PLUGIN_CODE SyFx FORMATS VST3' in cmake
+assert 'NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE VST3_CATEGORIES Fx' in cmake
+assert 'midi.clear();return; // exact audio passthrough' in cpp
+assert 'full?sendPreviewBuffer(previewBase):sendReference' in cpp and 'previewEnd=previewBufferAt+300' in cpp
+assert 'previewEnd=nowMs()+4500' not in cpp
+assert 'juce::TextButton hear' not in picker
+assert 'listBoxItemClicked' in picker and 'selectedRowsChanged' in picker and 'intent.queue' in picker
+assert 'automatic(layer&&canHear)' in picker and 'intent.cancel();stopTimer()' in picker
+assert 'multiLive.arm(hardware)&&multiLive.settled(saved)' in cpp
+assert 'Hardware differs; no automatic mixer writes' in cpp
+assert 'fx::observe' in cpp and 'chooseEffectCommand' in cpp
+assert 'fx::captureReport(snapshot,baseline)' in effects and 'captureState.canCopy(blocked)' in effects
+assert 'captureState.begin();refresh()' in effects and 'voiceEffects.finishRead(true)' in cpp
+assert 'performancePanel.finishEffectRead(sy85::pf::layout' in cpp
+assert 'mergeMonitoredFxReadback(tx.base,tx.held,reply' in cpp
+assert 'processor.rememberPerformance(*merged,true)' in cpp
+assert 'monitor=tx.held' in cpp and 'fxMaskUncertain&&!verifyOnly&&!slotRead' in cpp
+assert 'if(fxMonitor){' in cpp and 'if(held.active()){fxMonitor=FxMonitorTransaction' in cpp
+assert 'onEffectRouting=[this](int value){return chooseEffectRouting(value,true);}' in cpp
+assert 'fxPanel.setMonitoring(m.active())' in panel
+assert 'manuallyDisconnected()||window->panel->reconnectSaved()' in bridge
+assert 'setAlwaysOnTop(false)' in bridge and bridge.count('juce::MidiInput::openDevice(')==1
+assert 'parseHostKeys' in bridge and 'hostKeyPort,"127.0.0.1"' in bridge
+patch=json.loads((root/'Ableton/SY85KeyMonitor.maxpat').read_text())['patcher']
+links=[(l['patchline']['source'][0],l['patchline']['destination'][0]) for l in patch['lines']]
+assert ('in','out') in links and ('in','tap') in links and ('tap','send') in links
+assert ('tap','out') not in links and ('send','out') not in links
+browser=(root/'Source/HardwareBrowser.h').read_text()
+keys=cpp[cpp.index(' bool keyPressed('):cpp.index(' bool editBusy() const')]
+assert '!processor.standalone()' not in keys
+for guard in ['showLibrary','showSamples','showWaves','processor.isNative()','browserBusy()','hasOutgoingMidi()','hasPendingUiCommands()','!hasInput()','!hasOutput()','!mods.isAltDown()','isShiftDown()','isCtrlDown()','isCommandDown()','juce::TextEditor','juce::ComboBox','juce::Slider','getCurrentlyModalComponent()','!belongs','hardwareBrowser.navigateShortcut']:
+    assert guard in keys, guard
+assert 'return step(delta)' in browser and 'list.addKeyListener(listener)' in browser
+assert 'adjacentBrowserRow(rows,selected(),delta,songScope)' in browser
+assert cmake.count('EDITOR_WANTS_KEYBOARD_FOCUS TRUE')==2
+assert 'hardwareBrowser.addNavigationListener(this)' in cpp and 'hardwareBrowser.removeNavigationListener(this)' in cpp
+assert 'centreSurface.setWantsKeyboardFocus(true)' in cpp and 'browserWing.addKeyListener(this)' in cpp
+assert 'deferredBrowse.start(p,epoch,nowMs())' in cpp and 'tickDeferredBrowse()' in cpp
+assert 'setMonitor(0,3)' in cpp and 'return editBusy()||(monitor.active()&&!showPerformance)' in cpp
+assert 'getToggleState()&&synced&&!blocked&&!monitoring&&!captureState.pending' in effects
+assert 'sl.onDragEnd=[this]{dragging=false;if(onHistoryGesture)onHistoryGesture(false);finishAuto();}' in effects
+assert 'c->shared&&!sharedMappings.getToggleState()' in effects
+assert 'withPatchAuthority(epoch,performance' in cpp
+assert 'setAudioKeySource(processor.audioEffect())' in cpp
+print('PASS v0.93 source wiring; scoped shortcuts, deferred browse and guarded optional FX; original class identities, optional tap, Multi recall and bridge safeguards preserved')
+assert 'songCatalog.begin(nowMs(),missingOnly)' in cpp
+assert 'multiLive.active()||(multiAuthority()&&multiLive.settled' in cpp
+assert 'withMultiAuthority(songCatalogEpoch' in cpp
+assert 'startSongScan(true)' in cpp
+assert 'panReport=juce::String(sy85::multi::panReport(saved,hardware))' in cpp
+assert 'Copy Multi pan report' in cpp
+assert 'processor.readMulti().raw==panReportExpected' in cpp
+assert 'history.step(before,epoch,redo' in cpp
+assert 'Undo (Ctrl+Z)' in cpp and 'Redo (Ctrl+Y)' in cpp
+assert 'if(historySnapshot()!=expected)return;' in cpp
+assert 'recordHistory(expected,next,sy85::fx::candidateEdit(expected,next,true))' in cpp
+assert 'velocities[l].onHistoryGesture=' in panel
+print('PASS v0.93 read-only catalogue/report, guarded history and verified FX wiring')
+
+fine=(root/'Source/FineSlider.h').read_text()
+location=(root/'Source/BridgeLocation.h').read_text()
+build=(root/'Build.ps1').read_text()
+multi=(root/'Source/MultiPanel.h').read_text()
+assert 'BUILD_LEGACY_MIDI_VST3 "Build the previous MIDI VST3 for old sessions only" OFF' in cmake
+assert 'PLUGIN_CODE SyFx FORMATS VST3 PRODUCT_NAME "SY85 Studio Audio"' in cmake
+assert 'sy85_bundle_helper(SY85StudioFX)' in cmake and '/Resources/SY85Bridge.exe' in cmake
+assert 'GetModuleHandleExW' in location and 'bundledBridgePath' in location
+assert 'Install-SY85Bridge -Source' not in build and 'Assert-BundledHelper $installedFx' in build
+assert 'setSliderSnapsToMousePosition(false)' in fine and 'fineDragExtent' in fine and 'restoreNormal()' in fine
+assert 'FineSlider volume,pan,shift,tune,send' in multi and 'multiColumnWeights' in multi
+assert 'rangeDragMotion' in (root/'Source/LayerRangeSlider.h').read_text() and 'rangeDragMotion' in (root/'Source/PerformanceRangeView.h').read_text()
+assert 'routeDescription' in (root/'Source/Multi.h').read_text()
+assert 'bridgeIdleExpired(openedAt,lastHello,now())' in bridge and '!isShowing()' in bridge
+print('PASS v0.93 precision, single default VST3, loaded-module helper, read-only routing and hidden helper idle release wiring')

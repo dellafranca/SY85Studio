@@ -1,0 +1,102 @@
+{
+  "17-Samples/EPS-KICK.W02": {
+    "sha256": "3b6aaf377976c992c82267a567189c4abcf0c05ca050737ec2e7c6958a428a94",
+    "candidate_count": 12979,
+    "root_candidate": 79,
+    "payload_offset": 1024,
+    "tail_bytes": 666,
+    "tail_nonzero": 578,
+    "roughness_be": 0.02038898619117079,
+    "roughness_le": 0.6451805464836183
+  },
+  "17-Samples/EPS-SNR.W01": {
+    "sha256": "2d56e015239581b3229a709829313b65dc16b54df6413422d840dfa711b05046",
+    "candidate_count": 20352,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 4352,
+    "tail_nonzero": 235,
+    "roughness_be": 0.2416109774822004,
+    "roughness_le": 1.0352996485218395
+  },
+  "17-Samples/ORCH1HIT.W03": {
+    "sha256": "b5b0ed7b72f0da825db2499b619f526db86eee7c2de88506c989d2f7545a51d1",
+    "candidate_count": 21272,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 2512,
+    "tail_nonzero": 224,
+    "roughness_be": 0.10695836642463785,
+    "roughness_le": 1.1089070731512092
+  },
+  "SY85-Soundcollection/303101_2.W02": {
+    "sha256": "2eff4d9b5a20786c68b3cfba6f62dd77c97710fddc2cab71d77a3b81cfc2adbf",
+    "candidate_count": 62695,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 2610,
+    "tail_nonzero": 556,
+    "roughness_be": 0.06968434529131524,
+    "roughness_le": 1.1472532368091302
+  },
+  "SY85-Soundcollection/AFTER_IT.W03": {
+    "sha256": "f76d00a0248f479ed80da624cbc6bc7acfc246b68a81937946dcef14fbe95ade",
+    "candidate_count": 75720,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 4208,
+    "tail_nonzero": 112,
+    "roughness_be": 0.06673817084597514,
+    "roughness_le": 1.151938496183468
+  },
+  "SY85-Soundcollection/ALARMED.W04": {
+    "sha256": "6ef3b288d48e207e0ad270ea00fd99b5c5b16317af8bed336bf437309ad6b768",
+    "candidate_count": 19680,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 5696,
+    "tail_nonzero": 574,
+    "roughness_be": 0.4186567147698709,
+    "roughness_le": 1.1508834440285
+  },
+  "SY85-Soundcollection/dhs_fx_1.w03": {
+    "sha256": "782b6b271c02b0f781a0a00574ff9193db0f3c3995c00be5797bf9f8904b7393",
+    "candidate_count": 64920,
+    "root_candidate": 48,
+    "payload_offset": 1024,
+    "tail_bytes": 7376,
+    "tail_nonzero": 204,
+    "roughness_be": 0.06543089527930583,
+    "roughness_le": 0.9930420138329981
+  },
+  "SY85-Soundcollection/gtrhyth1.w01": {
+    "sha256": "a5131728ff8a20161b87e4fa840cfa33a9f164b9ef05489a995ac0e44b4fc93c",
+    "candidate_count": 88020,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 7256,
+    "tail_nonzero": 64,
+    "roughness_be": 0.08789699456429997,
+    "roughness_le": 0.9232682599468814
+  },
+  "SY85-Soundcollection/innaciti.w04": {
+    "sha256": "43504c238742f2c7ebf6bdaba38660dea70bc69062197e9c2e362fb62c8ec178",
+    "candidate_count": 50160,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 32,
+    "tail_nonzero": 16,
+    "roughness_be": 0.29333566495108754,
+    "roughness_le": 1.1450819231659064
+  },
+  "SY85-Soundcollection/YEAH_DUO.W02": {
+    "sha256": "1bb2ca6605bea4a278465274c2d9cb899b63841256b7ac02172c86fdbc3690c1",
+    "candidate_count": 20940,
+    "root_candidate": 60,
+    "payload_offset": 1024,
+    "tail_bytes": 3176,
+    "tail_nonzero": 103,
+    "roughness_be": 0.12136045464425634,
+    "roughness_le": 1.1110908256703935
+  }
+}

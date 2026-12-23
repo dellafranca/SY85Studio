@@ -1,0 +1,4 @@
+#include "Codec.h"
+#include <fstream>
+#include <iterator>
+int main(int argc,char**argv){if(argc!=3)return 1;std::ifstream a(argv[1],std::ios::binary),b(argv[2],std::ios::binary);std::vector<uint8_t> x((std::istreambuf_iterator<char>(a)),{}),y((std::istreambuf_iterator<char>(b)),{});if(x.size()!=239||y.size()!=239||x[211]!=62||y[211]!=8)return 2;auto v=sy85::editVoice(x,8);if(v[30]!=127||v[31]!=0||!sy85::decode(v)[0].checksum)return 3;for(size_t i=0;i<v.size();++i)if(i!=30&&i!=31&&i!=237&&v[i]!=y[i])return 4;auto r=sy85::requestVoice();if(r.size()!=31||r[28]!=127||r[29]!=0||r[30]!=247)return 5;if(sy85::cutoffChange(8)!=std::vector<uint8_t>{0xf0,0x43,0x10,0x29,2,0,1,11,0,8,0xf7})return 6;for(int i=0;i<128;++i){auto m=sy85::cutoffChange(i);if(m.size()!=11||m[9]!=i)return 7;}try{sy85::cutoffChange(128);return 8;}catch(const std::runtime_error&){}return 0;}

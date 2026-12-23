@@ -1,0 +1,112 @@
+v1.0.0 publication-preparation source validation
+g++ (Debian 14.2.0-19) 14.2.0
+PASS test.syx: 239 bytes SHA256 a3a8be43240fe9106938537fe54e8be22bdb76852a95dc467f79926d128e8499
+PASS test_cutoff2.syx: 239 bytes SHA256 d7df6e51fc382b370b080df53da59ab86c72bd8d1d915b7942dc04c2a2f13e26
+v0.93 precision, range and mixer geometry, read-only routes, bundled path and idle policy passed
+PASS v093
+v0.95 delayed host/bridge readiness, quiet interval, finite deadline, readback and no-replay guards passed
+PASS v095
+v0.94 Voice/Performance recall, read-only reconnect, timeout, edit-buffer TX and Multi dry switch tests passed
+PASS v094
+v0.92: bounded grouped history, stale snapshots and branching, missing-only Song reads, pan diagnostics, promoted FX guards passed
+PASS v092
+100 automatic Multi paths; verification, preservation, zero-write match and fail-closed conditions passed
+PASS v097
+v0.91: 18 original and 188 inferred shared FX mappings; gesture and deferred browse guards passed
+PASS v091
+v0.90 FX lookup and protected staging, masked topology readback, capture and picker state passed
+PASS v090
+v0.89 routing commands, capture differences and isolated OSC monitor passed
+PASS v089
+v0.88 reversible alias preview, monitor overlay, safe Multi comparison and passive key telemetry passed
+PASS v088
+v0.87 preview, note activity, monitor level isolation, pan wire and project slot metadata passed
+PASS v087
+PASS device_info
+Two captured SS frames; 100 simulated paths; bounded exact keys, no-progress, overshoot, checksum, timeout, epoch, cancellation safeguards passed
+PASS song_navigation
+Monitor, slot, note lifecycle and passive 16-channel activity checks passed
+PASS audition_monitor
+Original PCM format, peak, stereo/mono, rate adaptation, bounded one-shot, cancellation and headroom passed
+PASS startup_motif
+Four-corner shapes, visible-frame docking and centred launch group passed
+Opening height, scaled content fit, retained tall windows and screen limits passed
+Fixed centre, exact wing-only resize plans, reserved visibility-only mode, repeated toggles and independent manual resize passed
+Edge-independent docking, constant widths, virtual monitor origins and drag invariants passed
+Centre scaling, all wing states, divider limits, connection debounce and recall protection passed
+PASS workspace_layout
+Captured Voice/Performance bank triples, channel guard, unsupported slots, echo suppression and readback quarantine verified
+PASS hardware_follow
+All 128 Yamaha notes, pan and transpose round trips, strict input validation and inclusive range geometry passed
+PASS musical_values
+PASS ui_scale
+Multi dependency archive, exact project recall, ambiguity, layer refs, external/PCM warnings, write rejection passed
+PASS multi_dependencies
+PASS edit
+PASS core
+PASS monitor
+Multi: synthetic wire, part boundaries, guard, coalescing, readback, state passed
+PASS multi
+PASS parameters
+PASS remote_exit
+PASS routing_policy
+PASS bridge_frame
+PASS session_voice
+PASS native_voice
+Combined codec, SDS and PCM smoke test passed
+PASS combined
+PASS automatic_connection
+Fixed 8-channel panel, brand fit in both modes, LCD glyphs and palette contrast verified
+PASS editor_layout
+PASS bridge_safety
+PASS bridge_state
+PASS voice_automation
+Waveform catalogue, packed bytes, flags, checksum and offline staging verified
+PASS waveform_catalog
+PASS envelope_graph
+Remote EXIT timing, single press/release, transport failure, preference, SDS, disconnect and cancellation verified
+PASS exit_sequence
+Library import, search, copy, persistence, malformed input, offline stage and edit-buffer guard verified
+PASS patch_library
+PASS effects
+Performance live allowlist, 51 wire addresses, layer flags, coalescing, limits, RX, conflict and disarm verified
+PASS performance_live
+Requested current voice validated; no authority from stale/wrong-device/wrong-address/corrupt/late snapshots; live gate and unknown bytes preserved
+PASS voice_readback
+Performance capture, layer edits, packed flags, common fields, project recall and edit-buffer-only transport verified
+PASS performance
+PASS wave1
+384 unique factory slots, category/description search, exact restricted MIDI program messages, rejection and raw library preservation verified
+PASS patch_browser
+PASS pcm
+PASS sds
+PASS envelope
+PASS sds_receive
+PASS filter
+PASS midi_framer
+PASS sds_session
+PASS sds_transport
+PASS wav
+PASS panic
+PASS audition
+PASS sds_encode
+57/57 portable tests passed
+PASS v0.98 source wiring; scoped shortcuts, deferred browse and guarded optional FX; original class identities, optional tap, Multi recall and bridge safeguards preserved
+PASS v0.98 read-only catalogue/report, guarded history and verified FX wiring
+PASS v0.98 precision, single default VST3, loaded-module helper, dry routing and hidden helper idle release wiring
+PASS v0.98 headless recall, read-only reconnect, single renamed VST, dry controls and reversible install wiring
+PASS v0.98 worker-owned startup, host lifecycle preservation, bounded lease retries, startup gate and trace wiring
+PASS v0.98 release staging allowlist, installer scope, notices, optional diagnostic and source-cleanup wiring (static checks)
+PASS v0.98 worker ownership, no blind automatic writes, Release version stamp and packaging-before-install wiring
+PASS v0.98 required installer, staged PE/hash checks, unmanaged-install refusal, guarded upgrade/uninstall and read-only verification (static checks)
+PASS v0.99 installer source checks (not Windows execution)
+PASS v0.99.1 packaging source checks (not Windows execution)
+10-size Windows ICO verified; JUCE PNG icon inputs are pixel-identical to embedded ICO frames.
+ICO sha256: 108735d45d82779f9baa1bc35243237a3a449e3496bd6d42d445ae4ae8335c6e
+Independent fader emblem, upright wordmark, About information and embedded icon configuration verified.
+panel_regular.ttf Barlow Condensed 97132 dd8271eb0ced7add028539113155a99000c1e62dee2dc48a1b2765c00f4862ab
+panel_bold.ttf Barlow Condensed 104316 53550669f93c07de6221e051905462f862066459eb50148268b5628104a58a30
+panel_italic.ttf Barlow Condensed 106364 3219b6922fc6d3ff63f553450b8c06902afbffe50174b51cbda8cd9790ab94a2
+panel_digits.ttf DM Mono 48852 f98ada968dc3b6b2c08d3f5caaf266977df0bfe0929372b93df5a06cf2ace450
+Fonts and embedded target verified; no system font dependency for primary panel type.
+Windows/JUCE/PowerShell/Inno compilation and execution not performed in this environment.

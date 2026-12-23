@@ -1,0 +1,45 @@
+SY85 STUDIO — 1.0.0
+======================================
+
+Free-standing editor/librarian and a single audio-effect VST3 for the physical
+Yamaha SY85. This is not a software synthesizer and includes no wave ROM.
+
+1. Save and close ALL DAWs, standalone instances and any MIDI Setup window.
+   Wait 15 seconds for a hidden helper to exit.
+2. Back up any installed SY85 Studio VST3 before installing or updating:
+   save the whole bundle outside any VST3 scan folder. Before moving from a
+   manual installation to setup, move the entire previous manual bundle(s)
+   outside the scanner. Setup refuses unmanaged locations rather than
+   overwriting them. On subsequent setup-managed upgrades, leave the
+   installed files in place and run the new setup after closing all hosts.
+3. Use the setup installer if supplied, OR (not both) extract the portable ZIP and
+   copy the complete "VST3\SY85 Studio.vst3" folder to
+   C:\Program Files\Common Files\VST3. Never copy just its internal module.
+   Launch "Standalone\SY85 Studio.exe" for standalone use.
+4. Open Docs\QuickStart.txt. The helper is automatic; do not launch it yourself.
+
+This distribution is unsigned unless
+the maintainer has separately signed the artifacts. Verify the release hashes.
+Windows x64 with a supported MIDI/audio interface is required. The Microsoft
+Visual C++ x64 runtime is included as an offline prerequisite. Setup installs
+it if needed. For portable use, run Prerequisites\vc_redist.x64.exe first
+if the runtime is absent or outdated; restart if requested. The shared runtime
+is not removed by SY85 Studio uninstall.
+
+On uninstall: save/close hosts, uninstall via Windows Settings > Apps (setup
+install) or delete only the copied standalone and complete VST3 (portable).
+User patch libraries, settings and backups are deliberately not removed.
+Never delete your project files, or overwrite a working Set if the plugin is
+reported missing. Restore your backed-up manual bundle only after setup has been uninstalled.
+If a core file has been manually replaced, setup will refuse to remove or
+update it; back up that file safely and resolve the conflict before retrying.
+
+READ FIRST: Back up the hardware's important Voices, Performances and Songs.
+Project recall can change the current edit buffer; no manual STORE is required
+for recall. Explicitly applying a Multi changes the selected Song's mixer.
+
+Corresponding source: SY85Studio-v1.0.0-source.zip, at the same release
+download location. See Docs/SourceAccess.txt for build instructions.
+
+Original project code: AGPL-3.0-only. See Docs/ProjectLicense.md and
+Docs/Licenses. Independent unofficial product, not endorsed by Yamaha.

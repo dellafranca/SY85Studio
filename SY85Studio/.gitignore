@@ -1,0 +1,26 @@
+/build/
+/build-*/
+/dist/
+/.vs/
+/CMakeUserPresets.json
+__pycache__/
+*.pyc
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.exe
+*.dll
+*.vst3
+# Do not commit private patch sets, firmware, manuals or development logs.
+/Evidence/
+/*.syx
+/*.zip
+/*.rom
+/*.bin
+/*.pdf
+
+Release/prerequisites/
+
+/release-audit/

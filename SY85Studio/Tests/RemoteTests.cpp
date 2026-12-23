@@ -1,0 +1,2 @@
+#include "Codec.h"
+int main(){using V=std::vector<uint8_t>;if(sy85::remoteExit(true)!=V{0xf0,0x43,0x10,0x29,6,0,0,25,0,127,0xf7})return 1;if(sy85::remoteExit(false,15)!=V{0xf0,0x43,0x1f,0x29,6,0,0,25,0,0,0xf7})return 2;if(sy85::remoteSong(true)!=V{0xf0,0x43,0x10,0x29,6,0,0,13,0,127,0xf7})return 4;if(sy85::remoteSong(false,15)!=V{0xf0,0x43,0x1f,0x29,6,0,0,13,0,0,0xf7})return 5;try{sy85::remoteSong(true,16);return 6;}catch(const std::runtime_error&){}try{sy85::remoteExit(true,16);return 3;}catch(const std::runtime_error&){}return 0;}
