@@ -323,3 +323,13 @@ else()
  target_compile_options(SY85V097Tests PRIVATE -UNDEBUG)
 endif()
 add_test(NAME v097 COMMAND SY85V097Tests)
+
+# Frozen v1.0 migration contract (offline, independent of the JUCE host).
+add_executable(SY85V100StateCompatibilityTests Tests/V100StateCompatibilityTests.cpp)
+target_include_directories(SY85V100StateCompatibilityTests PRIVATE Source)
+if(MSVC)
+ target_compile_options(SY85V100StateCompatibilityTests PRIVATE /UNDEBUG)
+else()
+ target_compile_options(SY85V100StateCompatibilityTests PRIVATE -UNDEBUG)
+endif()
+add_test(NAME v100_state_compatibility COMMAND SY85V100StateCompatibilityTests "${CMAKE_CURRENT_SOURCE_DIR}/Tests/fixtures/v100-project-state.hex")
