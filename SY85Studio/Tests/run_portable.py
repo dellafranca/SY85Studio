@@ -17,6 +17,7 @@ tests=[("v097","V097Tests.cpp",[]),("v095","V095Tests.cpp",[fixture]),("v094","V
  ("bridge_frame","BridgeTests.cpp",[]),("bridge_safety","BridgeSafetyTests.cpp",[fixture]),
  ("bridge_state","BridgeStateTests.cpp",[fixture]),("voice_automation","AutomationTests.cpp",[fixture]),("automatic_connection","ConnectionTests.cpp",[]),("editor_layout","EditorLayoutTests.cpp",[]),("envelope_graph","EnvelopeGraphTests.cpp",[fixture]),("waveform_catalog","WaveformTests.cpp",[fixture]),("patch_library","PatchLibraryTests.cpp",[fixture]),("performance","PerformanceTests.cpp",[fixture]),("exit_sequence","ExitSequenceTests.cpp",[]),("patch_browser","PatchBrowserTests.cpp",[fixture]),("performance_live","PerformanceLiveTests.cpp",[]),("effects","EffectsTests.cpp",[fixture]),("voice_readback","VoiceReadbackTests.cpp",[fixture])]
 tests.append(("v100_state_compatibility","V100StateCompatibilityTests.cpp",["Tests/fixtures/v100-project-state.hex"]))
+tests += [("studio_asset_graph","StudioAssetGraphTests.cpp",[]),("studio_project_codec","StudioProjectCodecTests.cpp",[fixture,"Tests/fixtures/v100-project-state.hex"])]
 tests=[(name,"Tests/"+src,args) for name,src,args in tests]
 tests += [(name,"Wave/test_"+name+".cpp",[]) for name in
  "wave1 pcm envelope filter sds sds_receive sds_session midi_framer sds_transport wav audition panic sds_encode".split()]
