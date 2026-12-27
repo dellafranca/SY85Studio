@@ -24,6 +24,8 @@
 #include "BridgeClient.h"
 #include "StudioLook.h"
 #include "DeviceWindow.h"
+#include "DependencyWindow.h"
+#include "StudioCore/LegacyProject.h"
 #include "InstrumentBrand.h"
 #include "EditorLayout.h"
 #include "InstrumentLCD.h"
@@ -779,6 +781,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    menu.addItem(12,"Automatic Song selection (stopped SY85)",canProbeSongSetup(),automaticSongSelection);
   }
   if(showPerformance&&!showMulti)performancePanel.addPatchActions(menu);
+  menu.addItem(33,"Inspect asset dependencies (read-only)",!libraryBusy());
   menu.addSeparator();menu.addItem(30,"Undo (Ctrl+Z)",canHistory(false));menu.addItem(31,"Redo (Ctrl+Y)",canHistory(true));
   menu.addSeparator();menu.addItem(3,import.getButtonText(),!libraryBusy());menu.addItem(4,save.getButtonText(),save.isEnabled()&&!slotUnconfirmed);
   menu.addSeparator();
@@ -805,6 +808,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    }
    if(choice==27&&wasMulti){safe->startSongScan();return;}
    if(choice==32&&wasMulti){if(safe->canCopyPanReport())juce::SystemClipboard::copyTextToClipboard(safe->panReport);return;}
+   if(choice==33){if(!safe->libraryBusy())safe->openDependencyTree();return;}
    if(choice==30||choice==31){safe->applyHistory(choice==31);return;}
    if(choice==11&&wasMulti){safe->startSongSetupProbe();return;}
    if(choice==12&&wasMulti&&safe->canProbeSongSetup()){
@@ -1463,6 +1467,20 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
 
  std::unique_ptr<DeviceWindow> deviceWindow;
+ std::unique_ptr<DependencyWindow> dependencyWindow;
+ void openDependencyTree(){
+  // Capture local state under the processor's existing snapshot lock; this
+  // never calls setStateInformation, sends MIDI or changes device authority.
+  juce::MemoryBlock state;processor.getStateInformation(state);
+  auto project=sy85::studio::preserveLegacyProject({static_cast<const uint8_t*>(state.getData()),state.getSize()});
+  auto tree=project?sy85::studio::dependencyTree(*project):std::nullopt;
+  if(!tree){append("No valid local patch snapshot for asset dependencies");return;}
+  dependencyWindow=std::make_unique<DependencyWindow>(*tree);
+  dependencyWindow->setLookAndFeel(&getLookAndFeel());
+  dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,880,620);
+  dependencyWindow->setVisible(true);dependencyWindow->toFront(true);
+ }
+
  int infoStep=-1;
  uint64_t infoEpoch=0,infoDeadline=0;
  juce::String infoText,infoWire,infoHeader;
@@ -2087,6 +2105,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   menu.addItem(2,"Export dependency report (.txt)",valid(mu));
   menu.addItem(3,"Export embedded patch backup (.syx)",!backup.empty());
   menu.addItem(4,"Remove embedded backup from project",!backup.empty());
+  menu.addItem(5,"Inspect asset dependencies (read-only)",valid(mu));
   auto epoch=processor.midiEpoch();
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&multiPanel),
    [safe=juce::Component::SafePointer<Editor>(this),epoch](int choice){
@@ -2122,6 +2141,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
       if(!safe||fc.getResult()==juce::File{})return;auto f=fc.getResult().withFileExtension(".syx");
       safe->append(f.replaceWithData(snapshot.data(),snapshot.size())?"Embedded backup exported":"Backup export failed");
      });
+    }else if(choice==5){safe->openDependencyTree();
     }else if(choice==4&&safe->processor.replaceMultiBackup({},epoch)){safe->multiPanel.setBackup({});safe->refreshMulti();safe->multiPanel.notify("Embedded backup removed locally");}
    });
  }
@@ -2883,7 +2903,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   restoreEmbeddedWings();standalonePaint.detach();
   #endif
   if(auto* frame=titleWindow.getComponent())if(&frame->getLookAndFeel()==&centreTitleLook)frame->setLookAndFeel(previousWindowLook);
-  deviceWindow.reset();editorViewport.setViewedComponent(nullptr,false);diagnosticViewport.setViewedComponent(nullptr,false);stopTimer();stopMonitor();if(showMulti)disconnectMulti();if(!processor.recallBusy()&&!processor.patchLive())processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();cancelSds();processor.bridgeConnection().flushUiCommands();processor.stopAudition();
+  dependencyWindow.reset();deviceWindow.reset();editorViewport.setViewedComponent(nullptr,false);diagnosticViewport.setViewedComponent(nullptr,false);stopTimer();stopMonitor();if(showMulti)disconnectMulti();if(!processor.recallBusy()&&!processor.patchLive())processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();cancelSds();processor.bridgeConnection().flushUiCommands();processor.stopAudition();
   processor.bridgeConnection().setListening(false);
   if(!processor.keepBridge()&&processor.bridgeConnection().requested())processor.bridgeConnection().configure(false);
   for(auto i:dragGesture)if(i>=0)processor.endGesture(i);
