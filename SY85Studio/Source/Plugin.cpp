@@ -50,6 +50,8 @@
 #include "../Wave/audition.hpp"
 #include <atomic>
 #include <tuple>
+// Development branch UI label: numeric binary/plugin identity is unchanged.
+static constexpr char studioDisplayVersion[]="2.0-dev.1";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1479,7 +1481,12 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   juce::String allocationReport;
   if(auto plan=sy85::studio::planArrangement(*project,project->active))
    allocationReport=juce::String(sy85::studio::arrangementPlanText(*plan));
-  dependencyWindow=std::make_unique<DependencyWindow>(*tree,std::move(allocationReport));
+  sy85::studio::HierarchySelection previous;
+  auto mode=DependencyWindow::View::hierarchy;
+  if(dependencyWindow&&dependencyWindow->rootKind()==project->graph.find(project->active)->kind()){
+   previous=dependencyWindow->selection();mode=dependencyWindow->currentView();
+  }
+  dependencyWindow=std::make_unique<DependencyWindow>(*tree,std::move(allocationReport),std::move(*project),previous,mode);
   dependencyWindow->setLookAndFeel(&getLookAndFeel());
   dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,880,620);
   dependencyWindow->setVisible(true);dependencyWindow->toFront(true);
@@ -1509,7 +1516,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
  void refreshInfo(){
   if(infoStep>=0)return;
-  infoHeader=juce::String("SY85 Studio ")+JucePlugin_VersionString+"    |    Device Information\n"
+  infoHeader=juce::String("SY85 Studio ")+studioDisplayVersion+" (binary "+JucePlugin_VersionString+")    |    Device Information\n"
    +bridgeStatus.getText()+"    |    SysEx device 1    |    Ch "+juce::String(hardwareBrowser.receiveChannel())+"\n"
    +"Firmware: no documented SY85 version request. Identity probe is optional in MIDI.\n";
   infoText.clear();infoWire.clear();
@@ -2684,7 +2691,7 @@ public:
  const int initialHeight=sy85::ui::openingHeight(p.workspace.width,p.workspace.height,usableHeight,p.standalone());
  setResizeLimits(sy85::ui::scaledWidth(opening.total(),540),480,sy85::ui::scaledWidth(opening.total(),1350),1600);
  setSize(sy85::ui::scaledWidth(opening.total(),p.workspace.width),initialHeight);
- title.setText("SY85 STUDIO",juce::dontSendNotification);title.setFont(StudioLook::logoFont(30.0f));title.setColour(juce::Label::textColourId,StudioLook::ink());versionLabel.setText(JucePlugin_VersionString,juce::dontSendNotification);versionLabel.setFont(StudioLook::numberFont(10.5f));versionLabel.setColour(juce::Label::textColourId,StudioLook::muted());addAndMakeVisible(versionLabel);inputs.setTextWhenNothingSelected("MIDI input");outputs.setTextWhenNothingSelected("MIDI output");log.setMultiLine(true);log.setReadOnly(true);log.setFont(juce::Font(juce::Font::getDefaultMonospacedFontName(),12.0f,juce::Font::plain));
+ title.setText("SY85 STUDIO",juce::dontSendNotification);title.setFont(StudioLook::logoFont(30.0f));title.setColour(juce::Label::textColourId,StudioLook::ink());versionLabel.setText(studioDisplayVersion,juce::dontSendNotification);versionLabel.setTooltip(juce::String("Development build | binary version ")+JucePlugin_VersionString);versionLabel.setFont(StudioLook::numberFont(10.5f));versionLabel.setColour(juce::Label::textColourId,StudioLook::muted());addAndMakeVisible(versionLabel);inputs.setTextWhenNothingSelected("MIDI input");outputs.setTextWhenNothingSelected("MIDI output");log.setMultiLine(true);log.setReadOnly(true);log.setFont(juce::Font(juce::Font::getDefaultMonospacedFontName(),12.0f,juce::Font::plain));
  log.setColour(juce::TextEditor::backgroundColourId,StudioLook::colour(sy85::ui::theme::bg));log.setColour(juce::TextEditor::textColourId,StudioLook::accent());
  log.setColour(juce::TextEditor::outlineColourId,StudioLook::edge());log.setColour(juce::TextEditor::focusedOutlineColourId,StudioLook::edge());
  log.setIndents(7,6);log.setTextToShowWhenEmpty("No MIDI messages yet",StudioLook::muted());
