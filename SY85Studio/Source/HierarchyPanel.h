@@ -11,12 +11,14 @@ class HierarchyPanel final : public juce::Component {
  using Kind=sy85::studio::Kind;
  using Project=sy85::studio::Project;
  std::optional<sy85::studio::GraphDraft> draft;
+ sy85::library::Collection librarySnapshot;
  std::optional<Project> source;
  std::optional<sy85::studio::HierarchySelection> sourceSelection;
  std::unique_ptr<juce::FileChooser> fileChooser;
  bool fileBusy=false,confirmDiscard=false;
  juce::TextButton edit{"Edit local draft"}, open{"Open draft"}, save{"Save draft"}, discard{"Discard draft"}, undo{"Undo"}, redo{"Redo"};
- juce::TextButton assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"};
+ juce::TextButton assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"}, importLibrary{"Import bank"}, importSyx{"Import SYX"};
+ juce::TextEditor searchAssets;
  juce::ComboBox targets;
  juce::Label draftStatus;
  std::vector<Id> targetIds;
@@ -26,6 +28,7 @@ class HierarchyPanel final : public juce::Component {
   if(draft||fileBusy)return;
   source=view.project();sourceSelection=view.selection();
   draft.emplace(std::move(p));
+  searchAssets.setText({},false);
   view=sy85::studio::HierarchyView(draft->project(),source->active==draft->project().active?*sourceSelection:sy85::studio::HierarchySelection{});
   refresh();resized();changed();
  }
@@ -89,6 +92,54 @@ class HierarchyPanel final : public juce::Component {
     safe->startDraft(std::move(*p));
    });
  }
+ void chooseLibraryBank(){
+  if(!draft||fileBusy)return;
+  juce::PopupMenu menu;
+  menu.addSectionHeader("Import local Librarian bank into draft");
+  const auto& banks=librarySnapshot.banks();
+  for(size_t i=0;i<banks.size();++i){
+   const auto& bank=banks[i];
+   menu.addItem(int(i+1),juce::String(bank.name+" ("+std::to_string(bank.entries.size())+" records)"),!bank.entries.empty());
+  }
+  fileBusy=true;refresh();
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&importLibrary),
+   [safe=juce::Component::SafePointer<HierarchyPanel>(this)](int id){
+    if(!safe)return;
+    safe->fileBusy=false;
+    const auto& current=safe->librarySnapshot.banks();
+    if(id>0&&size_t(id)<=current.size()&&safe->draft){
+     safe->searchAssets.setText({},false);
+     safe->finishEdit(safe->draft->importBank(current[size_t(id)-1],safe->draft->generation()));
+    }else safe->refresh();
+   });
+ }
+ void chooseSyx(){
+  if(!draft||fileBusy)return;
+  fileBusy=true;refresh();
+  fileChooser=std::make_unique<juce::FileChooser>("Import user-owned SYX bank into offline draft",juce::File{},"*.syx");
+  fileChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+   [safe=juce::Component::SafePointer<HierarchyPanel>(this)](const juce::FileChooser& fc){
+    if(!safe)return;
+    auto f=fc.getResult();safe->fileBusy=false;safe->refresh();
+    if(f==juce::File{}||!safe->draft)return;
+    try{
+     juce::MemoryBlock data;auto stream=f.createInputStream();
+     if(!f.hasFileExtension("syx")||!stream||f.getSize()<=0||f.getSize()>juce::int64(sy85::library::maxBytes)||
+        stream->readIntoMemoryBlock(data,sy85::library::maxBytes+1)>sy85::library::maxBytes||data.getSize()>sy85::library::maxBytes)
+      throw std::runtime_error("Invalid or oversized SYX file");
+     auto entries=sy85::library::parseBank({static_cast<const uint8_t*>(data.getData()),data.getSize()});
+     // The file name is a provenance label, not a path or hardware identity.
+     auto name=f.getFileNameWithoutExtension().toStdString();
+     if(name.size()>sy85::library::maxName)throw std::runtime_error("File name too long; rename the bank");
+     sy85::library::Bank bank{std::move(name),std::move(entries)};
+     safe->searchAssets.setText({},false);
+     safe->finishEdit(safe->draft->importBank(bank,safe->draft->generation()));
+    }catch(const std::exception& e){
+     safe->draftStatus.setText("Import failed: "+juce::String(e.what()),juce::dontSendNotification);
+     safe->draftStatus.setTooltip(safe->draftStatus.getText());
+    }
+   });
+ }
  void discardDraft(){
   if(!draft||fileBusy)return;
   if(!confirmDiscard){
@@ -98,41 +149,58 @@ class HierarchyPanel final : public juce::Component {
   view=sy85::studio::HierarchyView(std::move(*source),*sourceSelection);
   draft.reset();source.reset();sourceSelection.reset();refresh();resized();changed();
  }
+ void refreshTargets(){
+  const auto branch=view.branch();
+  bool track=trackChosen(),layer=layerChosen();
+  bool shared=layer&&view.project().graph.usedBy(branch.instrument).size()>1;
+  bool editable=draft&&!fileBusy&&(track||layer)&&!shared;
+  targets.clear(juce::dontSendNotification);targetIds.clear();
+  targets.setTooltip("Select a matching project asset, then Assign. No hardware access.");
+  targets.setTextWhenNothingSelected(track?"Choose Instrument":layer?"Choose Sound":"Select a track or layer above");
+  if(draft&&(track||layer)){
+   auto kind=track?Kind::instrument:Kind::sound;
+   auto current=track?branch.instrument:branch.sound;
+   auto query=searchAssets.getText().toStdString();
+   auto matches=sy85::studio::searchLibraryAssets(view.project().graph,kind,query);
+   int selected=0;
+   if(query.empty()){
+    targetIds.push_back(0);targets.addItem("Unassigned (disabled only)",1);
+    if(!current)selected=1;
+   }
+   for(auto id:matches){
+    const auto& n=*view.node(id);targetIds.push_back(id);
+    auto label="#"+std::to_string(id)+" | "+n.name+(n.origin.unresolved?" [incomplete]":"");
+    if(n.origin.locator.starts_with("Library bank: "))label+=" | "+n.origin.locator;
+    targets.addItem(juce::String(label),int(targetIds.size()));
+    if(id==current)selected=int(targetIds.size());
+   }
+   targets.setSelectedId(selected,juce::dontSendNotification);
+   targets.setTextWhenNothingSelected(juce::String(std::to_string(matches.size())+" "+(track?"Instruments":"Sounds")+" - choose assignment"));
+  }
+  searchAssets.setEnabled(editable);targets.setEnabled(editable&&!targetIds.empty());assign.setEnabled(editable&&targets.getSelectedId()>0);
+ }
  void refreshDraft(){
   const bool editing=draft.has_value();
   confirmDiscard=false;discard.setButtonText("Discard draft");
   edit.setVisible(!editing);open.setVisible(!editing);
-  for(auto* b:{&save,&discard,&undo,&redo})b->setVisible(editing);
+  for(auto* b:{&save,&discard,&undo,&redo,&importLibrary,&importSyx})b->setVisible(editing);
+  importLibrary.setEnabled(!fileBusy&&librarySnapshot.entryCount()>0);importSyx.setEnabled(!fileBusy);
   edit.setEnabled(!fileBusy&&view.branch().root!=0);open.setEnabled(!fileBusy);
   save.setEnabled(!fileBusy);discard.setEnabled(!fileBusy);
   undo.setEnabled(editing&&!fileBusy&&draft->canUndo());redo.setEnabled(editing&&!fileBusy&&draft->canRedo());
   for(auto* b:{&assign,&detach,&enable})b->setVisible(editing);
-  targets.setVisible(editing);
+  targets.setVisible(editing);searchAssets.setVisible(editing);
   auto branch=view.branch();auto pick=view.selection();
   bool track=trackChosen(),layer=layerChosen();
   bool shared=layer&&view.project().graph.usedBy(branch.instrument).size()>1;
   bool editable=editing&&!fileBusy&&(track||layer)&&!shared;
-  targets.clear(juce::dontSendNotification);targetIds.clear();
-  targets.setTextWhenNothingSelected(track?"Choose Instrument":layer?"Choose Sound":"Select a track or layer above");
-  if(editing&&(track||layer)){
-   targetIds.push_back(0);targets.addItem("Unassigned (disabled only)",1);
-   auto kind=track?Kind::instrument:Kind::sound;
-   auto current=track?branch.instrument:branch.sound;
-   int selected=current?0:1;
-   for(const auto& [id,n]:view.project().graph.nodes())if(n.kind()==kind){
-    targetIds.push_back(id);
-    targets.addItem(juce::String("#"+std::to_string(id)+" | "+n.name+(n.origin.unresolved?" [incomplete]":"")),int(targetIds.size()));
-    if(id==current)selected=int(targetIds.size());
-   }
-   targets.setSelectedId(selected,juce::dontSendNotification);
-  }
-  targets.setEnabled(editable);assign.setEnabled(editable);
+  refreshTargets();
   detach.setEnabled(editable&&(track?branch.instrument!=0:branch.sound!=0));
   const bool on=track?branch.track->enabled:layer?branch.layer->enabled:false;
   enable.setButtonText(on?"Disable":"Enable");enable.setEnabled(editable);
   if(editing){
    auto where=track?"Track "+std::to_string(pick.track+1):layer?"Layer "+std::string(1,char('A'+pick.layer)):"Select a track or layer";
-   draftStatus.setText(juce::String(where+" | "+(shared?"Shared Instrument: select track, then Independent copy.":draft->message())),juce::dontSendNotification);
+   draftStatus.setText(juce::String(where+" | "+(shared?"Shared Instrument: select track, then Independent copy.":"Last action: "+draft->message())),juce::dontSendNotification);
   }else draftStatus.setText("Snapshot only. Start or open a local draft to change assignments.",juce::dontSendNotification);
   draftStatus.setTooltip(draftStatus.getText());
  }
@@ -221,14 +289,22 @@ public:
   inspector.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
   inspector.setColour(juce::TextEditor::textColourId,StudioLook::ink());
   addAndMakeVisible(inspector);
-  for(auto* b:{&edit,&open,&save,&discard,&undo,&redo,&assign,&detach,&enable}){style(*b);addAndMakeVisible(*b);}
-  addAndMakeVisible(targets);addAndMakeVisible(draftStatus);
+  for(auto* b:{&edit,&open,&save,&discard,&undo,&redo,&assign,&detach,&enable,&importLibrary,&importSyx}){style(*b);addAndMakeVisible(*b);}
+  addAndMakeVisible(targets);addAndMakeVisible(draftStatus);addAndMakeVisible(searchAssets);
+  searchAssets.setTextToShowWhenEmpty("Search name / bank",StudioLook::muted());
+  searchAssets.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
+  searchAssets.setColour(juce::TextEditor::textColourId,StudioLook::ink());
+  searchAssets.onTextChange=[this]{refreshTargets();};
+  targets.onChange=[this]{assign.setEnabled(targets.isEnabled()&&targets.getSelectedId()>0);targets.setTooltip(targets.getText());};
+  importLibrary.setTooltip("Copy a bank from the existing Librarian. Reopen the workspace to refresh banks.");
+  importSyx.setTooltip("Import a local SYX bank. No MIDI or native slot changes.");
   draftStatus.setColour(juce::Label::textColourId,StudioLook::ink());
   draftStatus.setFont(juce::Font(juce::FontOptions(13.0f)));
   edit.onClick=[this]{startDraft(view.project());};open.onClick=[this]{openDraft();};
   save.onClick=[this]{saveDraft();};discard.onClick=[this]{discardDraft();};
   undo.onClick=[this]{if(draft&&!fileBusy)finishEdit(draft->undo(draft->generation()));};
   redo.onClick=[this]{if(draft&&!fileBusy)finishEdit(draft->redo(draft->generation()));};
+  importLibrary.onClick=[this]{chooseLibraryBank();};importSyx.onClick=[this]{chooseSyx();};
   assign.onClick=[this]{editAction(0);};detach.onClick=[this]{editAction(1);};enable.onClick=[this]{editAction(2);};
   refresh();
  }
@@ -239,6 +315,7 @@ public:
   return sy85::studio::Kind::instrument;
  }
  bool hasDraft()const{return draft.has_value()||fileBusy;}
+ void setLibrary(const sy85::library::Collection& library){if(!fileBusy){librarySnapshot=library;refresh();}}
  juce::String report()const{
   auto report=juce::String(view.inspectorText());
   if(draft)report=report.replace("Read-only hierarchy snapshot","OFFLINE graph draft - not hardware state");
@@ -272,11 +349,13 @@ public:
   zones.setBounds(top(28));
   auto toolbar=top(28);
   if(draft){
-   for(auto* b:{&undo,&redo,&save,&discard})b->setBounds(toolbar.removeFromLeft(std::min(128,toolbar.getWidth()/(b==&undo?4:b==&redo?3:b==&save?2:1))).reduced(2,0));
+   std::array<juce::TextButton*,6> buttons{&undo,&redo,&save,&discard,&importLibrary,&importSyx};
+   for(size_t i=0;i<buttons.size();++i)buttons[i]->setBounds(toolbar.removeFromLeft(toolbar.getWidth()/int(buttons.size()-i)).reduced(2,0));
    auto controls=top(30);
    enable.setBounds(controls.removeFromRight(std::min(76,controls.getWidth()/6)).reduced(2,0));
    detach.setBounds(controls.removeFromRight(std::min(140,controls.getWidth()/3)).reduced(2,0));
    assign.setBounds(controls.removeFromRight(std::min(72,controls.getWidth()/4)).reduced(2,0));
+   searchAssets.setBounds(controls.removeFromLeft(std::min(160,controls.getWidth()/3)).reduced(2,0));
    targets.setBounds(controls.reduced(2,0));
   }else{
    edit.setBounds(toolbar.removeFromLeft(std::min(160,toolbar.getWidth()/2)).reduced(2,0));

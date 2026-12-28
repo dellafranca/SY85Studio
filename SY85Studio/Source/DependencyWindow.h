@@ -124,6 +124,7 @@ public:
  sy85::studio::Kind rootKind()const{return panel.hierarchy.rootKind();}
  View currentView()const{return panel.mode;}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
+ void setLibrary(const sy85::library::Collection& library){panel.hierarchy.setLibrary(library);}
  ~DependencyWindow()override{clearContentComponent();}
  void closeButtonPressed()override{setVisible(false);}
 };

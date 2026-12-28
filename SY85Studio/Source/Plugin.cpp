@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.2";
+static constexpr char studioDisplayVersion[]="2.0-dev.3";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1472,7 +1472,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  std::unique_ptr<DeviceWindow> deviceWindow;
  std::unique_ptr<DependencyWindow> dependencyWindow;
  void openDependencyTree(){
-  if(dependencyWindow&&dependencyWindow->hasDraft()){dependencyWindow->setVisible(true);dependencyWindow->toFront(true);return;}
+  if(dependencyWindow&&dependencyWindow->hasDraft()){dependencyWindow->setLibrary(processor.library());dependencyWindow->setVisible(true);dependencyWindow->toFront(true);return;}
   // Capture local state under the processor's existing snapshot lock; this
   // never calls setStateInformation, sends MIDI or changes device authority.
   juce::MemoryBlock state;processor.getStateInformation(state);
@@ -1488,6 +1488,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    previous=dependencyWindow->selection();mode=dependencyWindow->currentView();
   }
   dependencyWindow=std::make_unique<DependencyWindow>(*tree,std::move(allocationReport),std::move(*project),previous,mode);
+  dependencyWindow->setLibrary(processor.library());
   dependencyWindow->setLookAndFeel(&getLookAndFeel());
   dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,880,620);
   dependencyWindow->setVisible(true);dependencyWindow->toFront(true);

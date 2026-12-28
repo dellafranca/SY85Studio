@@ -11,10 +11,12 @@ namespace dep=sy85::multi::dependencies;
 class Sy85Dependencies {
  Graph& graph;
  const dep::Index& index;
+ std::string scope;
  std::map<dep::Slot,Id> sounds,instruments;
  std::map<std::array<uint8_t,3>,Id> presetWaves;
  static Bytes copy(std::span<const uint8_t> b){return {b.begin(),b.end()};}
- static Origin source(std::string locator,std::span<const uint8_t> b,bool unresolved){
+ Origin source(std::string locator,std::span<const uint8_t> b,bool unresolved)const{
+  if(!scope.empty())locator=scope+" | "+locator;
   return {"SY85",std::move(locator),copy(b),unresolved};
  }
  static std::string name(std::span<const uint8_t> b,std::string fallback){
@@ -117,7 +119,26 @@ class Sy85Dependencies {
   instruments.emplace(slot,id);return id;
  }
 public:
- Sy85Dependencies(Graph& g,const dep::Index& i):graph(g),index(i){}
+ Sy85Dependencies(Graph& g,const dep::Index& i,std::string sourceScope={}):graph(g),index(i),scope(std::move(sourceScope)){}
+ // Import one explicit library record. The bank-local index may resolve a
+ // unique address; an ambiguous address remains a separate selectable raw
+ // candidate and is never used implicitly for another Performance's layer.
+ Id importLibraryPatch(std::span<const uint8_t> raw){
+  auto slot=dep::address(raw);
+  std::string locator="Unaddressed library record";
+  if(slot){
+   const auto it=index.records.find(*slot);
+   if(it!=index.records.end()&&it->second.size()==1&&
+      std::equal(it->second.front().begin(),it->second.front().end(),raw.begin(),raw.end()))
+    return slotInstrument(*slot);
+   locator=dep::slotName(*slot)+" | Ambiguous address, explicit record only";
+  }
+  if((slot&&slot->kind==dep::Kind::performance)||sy85::pf::layout(raw))
+   return performance(raw,locator);
+  auto s=voiceSound(raw,locator,"Voice");
+  Instrument i;i.layers[0]={s,true};
+  return add(graph.find(s)->name,i,source("Single-sound instrument | "+locator,{},incomplete(s)));
+ }
  Id importVoice(std::span<const uint8_t> raw){
   auto sound=voiceSound(raw,"v1 Voice snapshot | not an addressed backup","Voice");
   Instrument i;i.layers[0]={sound,true};

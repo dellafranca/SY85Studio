@@ -1,5 +1,6 @@
 #pragma once
 #include "ProjectCodec.h"
+#include "GraphLibrary.h"
 #include <deque>
 #include <string_view>
 
@@ -72,9 +73,23 @@ public:
  bool canRedo()const{return !redo_.empty();}
  bool undo(uint64_t expected){return replay(expected,undo_,redo_,"Undid");}
  bool redo(uint64_t expected){return replay(expected,redo_,undo_,"Redid");}
+ bool importBank(const sy85::library::Bank& bank,uint64_t expected){
+  LibraryImport stats;
+  if(!change(expected,"Imported library bank: "+bank.name,[&](Graph& graph){
+   auto imported=importLibraryBank(graph,bank);
+   if(!imported)return fail("Bank invalid or graph capacity exceeded; no change made.");
+   stats=std::move(*imported);
+   if(!stats.patches)return fail("Bank contains no supported Voice, Drum or Performance records.");
+   return true;
+  }))return false;
+  message_="Imported "+std::to_string(stats.patches)+" patches; "+std::to_string(stats.duplicates)+" duplicates, "+
+   std::to_string(stats.skipped)+" unsupported skipped; "+std::to_string(stats.ambiguousSlots)+
+   " ambiguous addresses. Local draft only.";
+  return true;
+ }
 private:
  template<class F> bool track(size_t index,uint64_t expected,std::string label,F edit){
-  return change(expected,std::move(label),[&](Graph& g){
+  return change(expected,std::move(label)+" (track "+std::to_string(index+1)+")",[&](Graph& g){
    auto a=g.get<Arrangement>(current_.active);
    if(!a||index>=a->tracks.size())return fail("Select an arrangement track.");
    auto revised=*a;auto& t=revised.tracks[index];
@@ -107,7 +122,7 @@ public:
  }
 private:
  template<class F> bool layer(Id id,size_t index,uint64_t expected,std::string label,F edit){
-  return change(expected,std::move(label),[&](Graph& g){
+  return change(expected,std::move(label)+" (Instrument #"+std::to_string(id)+", layer "+std::string(1,char('A'+std::min(index,size_t(4))))+")",[&](Graph& g){
    if(!reachableInstrument(id))return fail("Select an Instrument in this hierarchy.");
    auto i=g.get<Instrument>(id);
    if(!i||index>=i->layers.size())return fail("Select a layer.");
