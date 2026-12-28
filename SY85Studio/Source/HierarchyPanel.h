@@ -1,5 +1,6 @@
 #pragma once
 #include "StudioLook.h"
+#include "HierarchyCard.h"
 #include "StudioCore/HierarchyView.h"
 #include "StudioCore/GraphDraft.h"
 #include <functional>
@@ -10,14 +11,16 @@ class HierarchyPanel final : public juce::Component {
  using Id=sy85::studio::Id;
  using Kind=sy85::studio::Kind;
  using Project=sy85::studio::Project;
+ using Tier=sy85::studio::presentation::Tier;
+ using Layout=sy85::studio::presentation::WorkspaceLayout;
  std::optional<sy85::studio::GraphDraft> draft;
  sy85::library::Collection librarySnapshot;
  std::optional<Project> source;
  std::optional<sy85::studio::HierarchySelection> sourceSelection;
  std::unique_ptr<juce::FileChooser> fileChooser;
  bool fileBusy=false,confirmDiscard=false;
- juce::TextButton edit{"Edit local draft"}, open{"Open draft"}, save{"Save draft"}, discard{"Discard draft"}, undo{"Undo"}, redo{"Redo"};
- juce::TextButton assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"}, importLibrary{"Import bank"}, importSyx{"Import SYX"};
+ HierarchyAction edit{"Edit local draft"}, open{"Open draft"}, save{"Save draft"}, discard{"Discard draft"}, undo{"Undo"}, redo{"Redo"};
+ HierarchyAction assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"}, importLibrary{"Import bank"}, importSyx{"Import SYX"};
  juce::TextEditor searchAssets;
  juce::ComboBox targets;
  juce::Label draftStatus;
@@ -55,10 +58,11 @@ class HierarchyPanel final : public juce::Component {
   }else return;
   finishEdit(success);
  }
+ void status(juce::String message){draftStatus.setText(message,juce::dontSendNotification);draftStatus.setTooltip(message);}
  void saveDraft(){
   if(!draft||fileBusy)return;
   auto bytes=sy85::studio::project::encode(draft->project());
-  if(!bytes){draftStatus.setText("Could not encode draft.",juce::dontSendNotification);return;}
+  if(!bytes){status("Could not encode draft.");return;}
   fileBusy=true;refresh();
   fileChooser=std::make_unique<juce::FileChooser>("Save offline graph draft",juce::File{},"*.sy85graph");
   fileChooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,
@@ -66,10 +70,10 @@ class HierarchyPanel final : public juce::Component {
     if(!safe)return;
     auto f=fc.getResult();safe->fileBusy=false;safe->refresh();
     if(f==juce::File{})return;
-    if(!f.hasFileExtension("sy85graph")){safe->draftStatus.setText("Use the .sy85graph extension. Nothing saved.",juce::dontSendNotification);return;}
+    if(!f.hasFileExtension("sy85graph")){safe->status("Use the .sy85graph extension. Nothing saved.");return;}
     juce::TemporaryFile temporary(f);
     const bool ok=temporary.getFile().replaceWithData(bytes.data(),bytes.size())&&temporary.overwriteTargetFileWithTemporary();
-    safe->draftStatus.setText(ok?"Draft saved: "+f.getFileName():"Draft save failed.",juce::dontSendNotification);
+    safe->status(ok?"Draft saved: "+f.getFileName():"Draft save failed.");
    });
  }
  void openDraft(){
@@ -85,10 +89,10 @@ class HierarchyPanel final : public juce::Component {
     auto stream=f.createInputStream();
     if(!f.hasFileExtension("sy85graph")||!stream||f.getSize()<=0||f.getSize()>juce::int64(sy85::studio::project::maxFile)||
        stream->readIntoMemoryBlock(data,sy85::studio::project::maxFile+1)>sy85::studio::project::maxFile||data.getSize()>sy85::studio::project::maxFile){
-     safe->draftStatus.setText("Invalid or oversized .sy85graph file.",juce::dontSendNotification);return;
+     safe->status("Invalid or oversized .sy85graph file.");return;
     }
     auto p=sy85::studio::project::decode({static_cast<const uint8_t*>(data.getData()),data.getSize()});
-    if(!p||!p->active){safe->draftStatus.setText("Invalid graph or no selected asset.",juce::dontSendNotification);return;}
+    if(!p||!p->active){safe->status("Invalid graph or no selected asset.");return;}
     safe->startDraft(std::move(*p));
    });
  }
@@ -135,8 +139,7 @@ class HierarchyPanel final : public juce::Component {
      safe->searchAssets.setText({},false);
      safe->finishEdit(safe->draft->importBank(bank,safe->draft->generation()));
     }catch(const std::exception& e){
-     safe->draftStatus.setText("Import failed: "+juce::String(e.what()),juce::dontSendNotification);
-     safe->draftStatus.setTooltip(safe->draftStatus.getText());
+     safe->status("Import failed: "+juce::String(e.what()));
     }
    });
  }
@@ -144,7 +147,7 @@ class HierarchyPanel final : public juce::Component {
   if(!draft||fileBusy)return;
   if(!confirmDiscard){
    confirmDiscard=true;discard.setButtonText("Confirm discard");
-   draftStatus.setText("Discard all draft edits? Save first, or click Confirm discard.",juce::dontSendNotification);return;
+   status("Discard all draft edits? Save first, or click Confirm discard.");return;
   }
   view=sy85::studio::HierarchyView(std::move(*source),*sourceSelection);
   draft.reset();source.reset();sourceSelection.reset();refresh();resized();changed();
@@ -189,9 +192,11 @@ class HierarchyPanel final : public juce::Component {
   save.setEnabled(!fileBusy);discard.setEnabled(!fileBusy);
   undo.setEnabled(editing&&!fileBusy&&draft->canUndo());redo.setEnabled(editing&&!fileBusy&&draft->canRedo());
   for(auto* b:{&assign,&detach,&enable})b->setVisible(editing);
-  targets.setVisible(editing);searchAssets.setVisible(editing);
-  auto branch=view.branch();auto pick=view.selection();
+  targets.setVisible(editing);searchAssets.setVisible(editing);assignHeading.setVisible(editing);
+  auto branch=view.branch();
   bool track=trackChosen(),layer=layerChosen();
+  assignHeading.setText(track?"Assign Instrument":layer?"Assign Sound":"Select a track or layer to assign",juce::dontSendNotification);
+  assignHeading.setColour(juce::Label::textColourId,tierColour(track?Tier::instrument:Tier::sound));
   bool shared=layer&&view.project().graph.usedBy(branch.instrument).size()>1;
   bool editable=editing&&!fileBusy&&(track||layer)&&!shared;
   refreshTargets();
@@ -199,60 +204,78 @@ class HierarchyPanel final : public juce::Component {
   const bool on=track?branch.track->enabled:layer?branch.layer->enabled:false;
   enable.setButtonText(on?"Disable":"Enable");enable.setEnabled(editable);
   if(editing){
-   auto where=track?"Track "+std::to_string(pick.track+1):layer?"Layer "+std::string(1,char('A'+pick.layer)):"Select a track or layer";
-   draftStatus.setText(juce::String(where+" | "+(shared?"Shared Instrument: select track, then Independent copy.":"Last action: "+draft->message())),juce::dontSendNotification);
-  }else draftStatus.setText("Snapshot only. Start or open a local draft to change assignments.",juce::dontSendNotification);
-  draftStatus.setTooltip(draftStatus.getText());
+   status(juce::String(shared?"Shared Instrument. Make track independent first.":draft->message()));
+  }else status("Start or open a draft to change assignments.");
  }
 
  sy85::studio::HierarchyView view;
- juce::TextButton root, instrument, sound, waveform, sample;
- std::array<juce::TextButton,16> tracks;
- std::array<juce::TextButton,4> layers;
- juce::Label trackLegend;
+ HierarchyCard root, instrument, sound, waveform, sample;
+ std::array<HierarchyCard,16> tracks;
+ std::array<HierarchyCard,4> layers;
+ juce::Label selectedHeading,selectedTitle,selectedContext,assignHeading,draftHeading;
+ Layout layout;
  juce::ComboBox zones;
  juce::TextEditor inspector;
  static void style(juce::TextButton& b){
   b.getProperties().set("sy85KeyKind",4);
   b.setWantsKeyboardFocus(true);
  }
- static void show(juce::TextButton& b,const std::string& label,const std::string& details,bool selected,bool enabled){
-  b.setButtonText(juce::String(label));b.setTooltip(juce::String(details));
-  b.setToggleState(selected,juce::dontSendNotification);b.setEnabled(enabled);
+ static juce::Rectangle<int> bounds(sy85::studio::presentation::Rect r){return {r.x,r.y,r.w,r.h};}
+ static juce::Colour tierColour(Tier tier){return juce::Colour(sy85::studio::presentation::style(tier).colour);}
+ static void labelStyle(juce::Label& label,float size,bool bold=false){
+  label.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
+  label.setColour(juce::Label::textColourId,StudioLook::ink());
+  label.setJustificationType(juce::Justification::centredLeft);
+  label.setBorderSize(juce::BorderSize<int>(0));
  }
- template<size_t N> static void row(std::array<juce::TextButton,N>& buttons,juce::Rectangle<int> r){
-  for(size_t i=0;i<N;++i)buttons[i].setBounds(r.removeFromLeft(r.getWidth()/int(N-i)).reduced(1,0));
+ void assetCard(HierarchyCard& card,Tier tier,Id id,std::string fallback,bool selected,bool clickable){
+  using namespace sy85::studio::presentation;
+  auto detail=assetStatus(view,id,tier==Tier::sample?"No mapped sample zones":"Unavailable");
+  if(tier==Tier::arrangement&&id){auto name=view.name(id);if(auto bar=name.find(" | ");bar!=std::string::npos)detail=name.substr(0,bar)+" | "+detail;}
+  card.setCard(tier,juce::String(shortName(view,id,std::move(fallback))),juce::String(detail),
+   juce::String(view.caption(id,"No asset at this position")),selected,clickable,!id);
  }
  void focus(Focus f){view.focus(f);refresh();}
  void refresh(){
+  using namespace sy85::studio::presentation;
   const auto b=view.branch();const auto pick=view.selection();
-  show(root,view.caption(b.root,"No selected asset"),view.caption(b.root),pick.focus==Focus::root||(b.root==b.instrument&&pick.focus==Focus::instrument),b.root!=0);
-  const auto* a=view.tracks();trackLegend.setVisible(a!=nullptr);
+  const auto* a=view.tracks();
+  root.setVisible(true);
+  assetCard(root,a?Tier::arrangement:Tier::instrument,b.root,"No selected asset",pick.focus==Focus::root||(!a&&pick.focus==Focus::instrument),b.root!=0);
   for(int i=0;i<int(tracks.size());++i){
    tracks[i].setVisible(a!=nullptr);
-   if(a)show(tracks[i],std::to_string(i+1)+(a->tracks[i].enabled?"+":"-"),view.trackText(i),pick.track==i,true);
+   if(a)tracks[i].setCard(Tier::track,juce::String(i+1),a->tracks[i].enabled?"ON":"OFF",
+    juce::String(view.trackText(i)),pick.track==i,true,!a->tracks[i].enabled,true);
   }
-  show(instrument,view.caption(b.instrument,"Instrument | unassigned"),view.caption(b.instrument),pick.focus==Focus::instrument,b.instrument!=0);
+  assetCard(instrument,Tier::instrument,b.instrument,"Unassigned",pick.focus==Focus::instrument,b.instrument!=0);
   instrument.setVisible(a!=nullptr);
   const auto* inst=view.layers();
   for(int i=0;i<int(layers.size());++i){
-   std::string label(1,char('A'+i));
-   if(inst)label+=std::string(inst->layers[i].enabled?" ON | ":" OFF | ")+view.name(inst->layers[i].sound);
-   else label+=" | unavailable";
-   show(layers[i],label,view.layerText(i),inst&&pick.layer==i,inst!=nullptr);
+   std::string heading(1,char('A'+i));
+   heading+=inst?(inst->layers[i].enabled?"  ON":"  OFF"):"  -";
+   auto detail=inst?shortName(view,inst->layers[i].sound):"Unavailable";
+   bool incomplete=inst&&view.node(inst->layers[i].sound)&&view.node(inst->layers[i].sound)->origin.unresolved;
+   layers[i].setCard(Tier::layer,juce::String(heading),juce::String(detail),juce::String(view.layerText(i)+(incomplete?" | Incomplete dependencies":"")),inst&&pick.layer==i,inst!=nullptr,
+    !inst||!inst->layers[i].enabled,false,incomplete);
   }
-  show(sound,view.caption(b.sound,"Sound | unavailable"),view.caption(b.sound),pick.focus==Focus::sound,b.layer.has_value());
-  show(waveform,view.caption(b.waveform,"Waveform | unavailable"),view.caption(b.waveform),pick.focus==Focus::waveform,b.sound!=0);
-  show(sample,view.caption(b.sample,"Sample | unavailable"),view.caption(b.sample),pick.focus==Focus::sample,b.zone.has_value());
+  assetCard(sound,Tier::sound,b.sound,"Unassigned",pick.focus==Focus::sound,b.layer.has_value());
+  assetCard(waveform,Tier::waveform,b.waveform,"Unavailable",pick.focus==Focus::waveform,b.sound!=0);
+  assetCard(sample,Tier::sample,b.sample,"Unavailable",pick.focus==Focus::sample,b.zone.has_value());
   zones.clear(juce::dontSendNotification);
-  const auto* w=view.zones();
+  const auto* w=view.zones();const bool hasZones=w&&!w->zones.empty();
   if(w)for(int i=0;i<int(w->zones.size());++i)zones.addItem(juce::String(view.zoneText(i)),i+1);
-  zones.setEnabled(w&&!w->zones.empty());
-  zones.setTextWhenNothingSelected("No mapped sample zones");
+  zones.setEnabled(hasZones);zones.setVisible(hasZones);
+  zones.setTextWhenNothingSelected("Select sample zone");
   if(pick.zone>=0)zones.setSelectedId(pick.zone+1,juce::dontSendNotification);
-  inspector.setText(report(),false);
-  refreshDraft();
-  repaint();
+  auto tier=focusTier(view);
+  selectedHeading.setText(juce::String(sy85::studio::presentation::style(tier).name)+" inspector",juce::dontSendNotification);
+  selectedHeading.setColour(juce::Label::textColourId,tierColour(tier));
+  selectedTitle.setText(juce::String(shortName(view,view.focusedId(),"No selected asset")),juce::dontSendNotification);
+  selectedTitle.setTooltip(juce::String(view.caption(view.focusedId())));
+  selectedContext.setText(juce::String(contextText(view)),juce::dontSendNotification);
+  selectedContext.setTooltip(juce::String(contextText(view)));
+  inspector.setText(juce::String(view.selectedDetailsText(false)),false);
+  refreshDraft();resized();repaint();
  }
  static void vertical(juce::Graphics& g,const juce::Component& a,const juce::Component& b){
   const auto x=a.getBounds().getCentreX(),y=a.getBottom(),endX=b.getBounds().getCentreX(),endY=b.getY();
@@ -261,45 +284,47 @@ class HierarchyPanel final : public juce::Component {
   juce::Path p;p.startNewSubPath(float(x),float(y));p.lineTo(float(x),centre);p.lineTo(float(endX),centre);p.lineTo(float(endX),float(endY));
   g.strokePath(p,juce::PathStrokeType(1.5f));
  }
- static void horizontal(juce::Graphics& g,const juce::Component& a,const juce::Component& b){
-  g.drawLine(float(a.getRight()),float(a.getBounds().getCentreY()),float(b.getX()),float(b.getBounds().getCentreY()),1.5f);
- }
 public:
  std::function<void(const Project&,bool)> onDraftChanged;
  explicit HierarchyPanel(sy85::studio::Project project,sy85::studio::HierarchySelection selection={}):view(std::move(project),selection){
   for(auto* button:{&root,&instrument,&sound,&waveform,&sample}){
-   style(*button);addAndMakeVisible(*button);
+   button->setWantsKeyboardFocus(true);addAndMakeVisible(*button);
   }
   root.onClick=[this]{focus(Focus::root);};instrument.onClick=[this]{focus(Focus::instrument);};
   sound.onClick=[this]{focus(Focus::sound);};waveform.onClick=[this]{focus(Focus::waveform);};sample.onClick=[this]{focus(Focus::sample);};
-  trackLegend.setText("Tracks | + enabled, - disabled | select any channel",juce::dontSendNotification);
-  trackLegend.setColour(juce::Label::textColourId,StudioLook::ink());
-  addAndMakeVisible(trackLegend);
+  for(auto* l:{&selectedHeading,&selectedTitle,&selectedContext,&assignHeading,&draftHeading}){labelStyle(*l,13.0f);addAndMakeVisible(*l);}
+  labelStyle(selectedHeading,14.0f,true);labelStyle(selectedTitle,18.0f,true);labelStyle(assignHeading,13.0f,true);labelStyle(draftHeading,13.0f,true);
+  selectedContext.setColour(juce::Label::textColourId,StudioLook::muted());
+  draftHeading.setText("Draft actions",juce::dontSendNotification);
   for(int i=0;i<int(tracks.size());++i){
-   auto& t=tracks[i];style(t);addAndMakeVisible(t);
+   auto& t=tracks[i];t.setWantsKeyboardFocus(true);addAndMakeVisible(t);
    t.onClick=[this,i]{if(view.selectTrack(i))refresh();};
   }
   for(int i=0;i<int(layers.size());++i){
-   auto& l=layers[i];style(l);addAndMakeVisible(l);
+   auto& l=layers[i];l.setWantsKeyboardFocus(true);addAndMakeVisible(l);
    l.onClick=[this,i]{if(view.selectLayer(i))refresh();};
   }
   zones.onChange=[this]{if(view.selectZone(zones.getSelectedId()-1))refresh();};
   addAndMakeVisible(zones);
-  inspector.setMultiLine(true,true);inspector.setReadOnly(true);
+  inspector.setMultiLine(true,true);inspector.setReadOnly(true);inspector.setFont(juce::Font(juce::FontOptions(13.0f)));
   inspector.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
   inspector.setColour(juce::TextEditor::textColourId,StudioLook::ink());
   addAndMakeVisible(inspector);
   for(auto* b:{&edit,&open,&save,&discard,&undo,&redo,&assign,&detach,&enable,&importLibrary,&importSyx}){style(*b);addAndMakeVisible(*b);}
+  edit.setEmphasis(true);assign.setEmphasis(true);save.setEmphasis(true);discard.setEmphasis(false,true);
   addAndMakeVisible(targets);addAndMakeVisible(draftStatus);addAndMakeVisible(searchAssets);
+  searchAssets.setFont(juce::Font(juce::FontOptions(13.0f)));
   searchAssets.setTextToShowWhenEmpty("Search name / bank",StudioLook::muted());
   searchAssets.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
   searchAssets.setColour(juce::TextEditor::textColourId,StudioLook::ink());
   searchAssets.onTextChange=[this]{refreshTargets();};
   targets.onChange=[this]{assign.setEnabled(targets.isEnabled()&&targets.getSelectedId()>0);targets.setTooltip(targets.getText());};
+  detach.setTooltip("Make an independent copy of the selected track Instrument or layer Sound.");
   importLibrary.setTooltip("Copy a bank from the existing Librarian. Reopen the workspace to refresh banks.");
   importSyx.setTooltip("Import a local SYX bank. No MIDI or native slot changes.");
   draftStatus.setColour(juce::Label::textColourId,StudioLook::ink());
-  draftStatus.setFont(juce::Font(juce::FontOptions(13.0f)));
+  draftStatus.setFont(juce::Font(juce::FontOptions(12.5f)));
+  draftStatus.setJustificationType(juce::Justification::topLeft);draftStatus.setBorderSize(juce::BorderSize<int>(1));
   edit.onClick=[this]{startDraft(view.project());};open.onClick=[this]{openDraft();};
   save.onClick=[this]{saveDraft();};discard.onClick=[this]{discardDraft();};
   undo.onClick=[this]{if(draft&&!fileBusy)finishEdit(draft->undo(draft->generation()));};
@@ -322,45 +347,53 @@ public:
   return report;
  }
  void paint(juce::Graphics& g)override{
-  g.setColour(StudioLook::accent().withAlpha(.85f));
+  using namespace sy85::studio::presentation;
+  // Each lane has the same height, same left label column, and one hue.
+  for(size_t i=0;i<tierCount;++i){
+   if(layout.lanes[i].empty())continue;
+   const auto tier=Tier(i);auto r=bounds(layout.lanes[i]).toFloat();auto tint=tierColour(tier);
+   g.setColour(juce::Colour(0xff1c242b).interpolatedWith(tint,.045f));g.fillRoundedRectangle(r,7.0f);
+   auto left=r.removeFromLeft(4.0f);g.setColour(tint.withAlpha(.85f));g.fillRoundedRectangle(left.reduced(0,3),2.0f);
+   g.setColour(tint);g.setFont(juce::Font(juce::FontOptions(13.0f,juce::Font::bold)));
+   auto label=bounds(layout.labels[i]);
+   g.drawText(juce::String(sy85::studio::presentation::style(tier).name),label,juce::Justification::centredLeft,true);
+  }
+  auto side=bounds(layout.sidebar).toFloat();
+  g.setColour(juce::Colour(0xff20282f));g.fillRoundedRectangle(side,8.0f);
+  g.setColour(juce::Colour(0xff38464f));g.drawRoundedRectangle(side.reduced(.5f),8.0f,1.0f);
+  auto separator=[&](sy85::studio::presentation::Rect rect){
+   if(rect.empty())return;
+   g.setColour(juce::Colour(0xff43505a));g.drawHorizontalLine(rect.y-4,float(rect.x),float(rect.right()));
+  };
+  separator(layout.assignHeading);separator(layout.draftHeading);
   const auto b=view.branch();const auto s=view.selection();
-  if(view.tracks()&&s.track>=0&&b.instrument)vertical(g,tracks[s.track],instrument);
-  if(b.layer&&s.layer>=0)vertical(g,view.tracks()?instrument:root,layers[s.layer]);
-  if(b.sound&&s.layer>=0)vertical(g,layers[s.layer],sound);
-  if(b.waveform)horizontal(g,sound,waveform);
-  if(b.sample)horizontal(g,waveform,sample);
+  auto connect=[&](Tier tier,const juce::Component& from,const juce::Component& to){
+   g.setColour(tierColour(tier).withAlpha(.78f));vertical(g,from,to);
+  };
+  if(view.tracks()&&s.track>=0){
+   connect(Tier::track,root,tracks[s.track]);
+   if(b.instrument)connect(Tier::instrument,tracks[s.track],instrument);
+  }
+  if(b.layer&&s.layer>=0)connect(Tier::layer,view.tracks()?static_cast<const juce::Component&>(instrument):root,layers[s.layer]);
+  if(b.sound&&s.layer>=0)connect(Tier::sound,layers[s.layer],sound);
+  if(b.waveform)connect(Tier::waveform,sound,waveform);
+  if(b.sample)connect(Tier::sample,waveform,sample);
  }
  void resized()override{
-  auto r=getLocalBounds().reduced(2);
-  const auto top=[&](int h){auto result=r.removeFromTop(h);r.removeFromTop(8);return result;};
-  root.setBounds(top(30));
-  if(view.tracks()){
-   trackLegend.setBounds(r.removeFromTop(22));row(tracks,top(32));
-  }
-  // A Voice/Performance root is already the Instrument, not a fabricated track.
-  if(view.tracks())instrument.setBounds(top(32));
-  row(layers,top(34));
-  auto resources=top(34);
-  constexpr int gap=12;
-  const int third=std::max(0,(resources.getWidth()-2*gap)/3);
-  sound.setBounds(resources.removeFromLeft(third));resources.removeFromLeft(gap);
-  waveform.setBounds(resources.removeFromLeft(third));resources.removeFromLeft(gap);
-  sample.setBounds(resources);
-  zones.setBounds(top(28));
-  auto toolbar=top(28);
-  if(draft){
-   std::array<juce::TextButton*,6> buttons{&undo,&redo,&save,&discard,&importLibrary,&importSyx};
-   for(size_t i=0;i<buttons.size();++i)buttons[i]->setBounds(toolbar.removeFromLeft(toolbar.getWidth()/int(buttons.size()-i)).reduced(2,0));
-   auto controls=top(30);
-   enable.setBounds(controls.removeFromRight(std::min(76,controls.getWidth()/6)).reduced(2,0));
-   detach.setBounds(controls.removeFromRight(std::min(140,controls.getWidth()/3)).reduced(2,0));
-   assign.setBounds(controls.removeFromRight(std::min(72,controls.getWidth()/4)).reduced(2,0));
-   searchAssets.setBounds(controls.removeFromLeft(std::min(160,controls.getWidth()/3)).reduced(2,0));
-   targets.setBounds(controls.reduced(2,0));
-  }else{
-   edit.setBounds(toolbar.removeFromLeft(std::min(160,toolbar.getWidth()/2)).reduced(2,0));
-   open.setBounds(toolbar.removeFromLeft(std::min(140,toolbar.getWidth())).reduced(2,0));
-  }
-  draftStatus.setBounds(r.removeFromTop(23));inspector.setBounds(r);
+  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible());
+  auto place=[&](juce::Component& c,sy85::studio::presentation::Rect r){c.setBounds(bounds(r));};
+  place(root,view.tracks()?layout.arrangement:layout.instrument);
+  place(instrument,view.tracks()?layout.instrument:sy85::studio::presentation::Rect{});
+  for(size_t i=0;i<tracks.size();++i)place(tracks[i],layout.tracks[i]);
+  for(size_t i=0;i<layers.size();++i)place(layers[i],layout.layers[i]);
+  place(sound,layout.sound);place(waveform,layout.waveform);place(sample,layout.sample);
+  place(zones,layout.zones);
+  place(selectedHeading,layout.selectedHeading);place(selectedTitle,layout.selectedTitle);
+  place(selectedContext,layout.context);place(inspector,layout.details);
+  place(assignHeading,layout.assignHeading);place(searchAssets,layout.search);place(targets,layout.targets);
+  place(assign,layout.assign);place(detach,layout.detach);place(enable,layout.enable);
+  place(draftHeading,layout.draftHeading);place(edit,layout.edit);place(open,layout.open);
+  place(undo,layout.undo);place(redo,layout.redo);place(save,layout.save);place(discard,layout.discard);
+  place(importLibrary,layout.importLibrary);place(importSyx,layout.importSyx);place(draftStatus,layout.status);
  }
 };

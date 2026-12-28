@@ -126,22 +126,14 @@ public:
   return "Zone "+std::to_string(index+1)+" | key "+std::to_string(z.low)+"-"+std::to_string(z.high)+
    " | root "+std::to_string(z.root)+" | "+name(z.sample);
  }
- std::string inspectorText()const{
-  const auto b=branch();
+ std::string selectedDetailsText(bool includeCaption=true)const{
   std::ostringstream out;
-  out<<"SY85 Studio | Read-only hierarchy snapshot\n"
-     <<caption(b.root,"No arrangement or instrument selected")<<"\n";
-  if(b.track)out<<trackText(selection_.track)<<"\n";
-  if(b.instrument&&b.instrument!=b.root)out<<caption(b.instrument)<<"\n";
-  if(b.layer)out<<layerText(selection_.layer)<<"\n";
-  if(b.sound)out<<caption(b.sound)<<"\n";
-  if(b.waveform)out<<caption(b.waveform)<<"\n";
-  if(b.zone)out<<zoneText(selection_.zone)<<"\n";
-  if(b.sample)out<<caption(b.sample)<<"\n";
-  out<<"\nSelected asset\n";
   const auto id=focusedId();
   if(auto* n=node(id)){
-   out<<caption(id)<<" | revision "<<n->revision<<"\n";
+   if(includeCaption)out<<caption(id)<<" | revision "<<n->revision<<"\n";
+   else out<<"Asset #"<<id<<" | Revision "<<n->revision<<"\n";
+   const auto users=project_.graph.usedBy(id);
+   if(!includeCaption)out<<"Used by: "<<users.size()<<" reference"<<(users.size()==1?"":"s")<<"\n";
    if(!n->origin.profile.empty())out<<"Profile: "<<n->origin.profile<<"\n";
    if(!n->origin.locator.empty())out<<"Source: "<<n->origin.locator<<"\n";
    if(!n->origin.native.empty())out<<"Preserved native metadata: "<<n->origin.native.size()<<" bytes\n";
@@ -154,8 +146,7 @@ public:
    }
    if(auto* wave=std::get_if<Waveform>(&n->asset);wave&&wave->zones.empty())
     out<<"Sample zones / PCM unavailable; no sample data inferred.\n";
-   const auto users=project_.graph.usedBy(id);
-   out<<"Used by: "<<users.size()<<" reference"<<(users.size()==1?"":"s")<<"\n";
+   if(includeCaption)out<<"Used by: "<<users.size()<<" reference"<<(users.size()==1?"":"s")<<"\n";
    constexpr size_t limit=32;
    for(size_t j=0;j<std::min(users.size(),limit);++j){
     const auto& u=users[j];auto* owner=node(u.owner);
@@ -170,6 +161,22 @@ public:
    }
    if(users.size()>limit)out<<" ... "<<users.size()-limit<<" further references\n";
   }else out<<"No asset at this position. Missing and unassigned references are not substituted.\n";
+  return out.str();
+ }
+ std::string inspectorText()const{
+  const auto b=branch();
+  std::ostringstream out;
+  out<<"SY85 Studio | Read-only hierarchy snapshot\n"
+     <<caption(b.root,"No arrangement or instrument selected")<<"\n";
+  if(b.track)out<<trackText(selection_.track)<<"\n";
+  if(b.instrument&&b.instrument!=b.root)out<<caption(b.instrument)<<"\n";
+  if(b.layer)out<<layerText(selection_.layer)<<"\n";
+  if(b.sound)out<<caption(b.sound)<<"\n";
+  if(b.waveform)out<<caption(b.waveform)<<"\n";
+  if(b.zone)out<<zoneText(selection_.zone)<<"\n";
+  if(b.sample)out<<caption(b.sample)<<"\n";
+  out<<"\nSelected asset\n";
+  out<<selectedDetailsText();
   out<<"\nLocal graph only. No MIDI, patch write or audio metering.\n";
   return out.str();
  }

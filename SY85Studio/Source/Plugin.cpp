@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.3";
+static constexpr char studioDisplayVersion[]="2.0-dev.4";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1490,7 +1490,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   dependencyWindow=std::make_unique<DependencyWindow>(*tree,std::move(allocationReport),std::move(*project),previous,mode);
   dependencyWindow->setLibrary(processor.library());
   dependencyWindow->setLookAndFeel(&getLookAndFeel());
-  dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,880,620);
+  dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,960,660);
   dependencyWindow->setVisible(true);dependencyWindow->toFront(true);
  }
 

@@ -34,7 +34,7 @@ private:
  };
  struct Panel final:juce::Component{
   juce::Label heading;
-  juce::TextButton copy{"Copy report"}, hierarchyTab{"Hierarchy"}, treeTab{"Dependency tree"}, allocationTab{"Allocation preview"};
+  HierarchyAction copy{"Copy report"}, hierarchyTab{"Hierarchy"}, treeTab{"Dependency tree"}, allocationTab{"Allocation preview"};
   juce::TextEditor selection, allocationView;
   juce::TreeView tree;
   std::unique_ptr<Item> root;
@@ -44,9 +44,10 @@ private:
   explicit Panel(const sy85::studio::DependencyRow& row,juce::String plan,sy85::studio::Project project,
                  sy85::studio::HierarchySelection selected,View initial)
    :allocationReport(std::move(plan)),hierarchy(std::move(project),selected){
-   heading.setText("Local snapshot only | Archived candidates are not verified hardware contents.\nReopen to inspect current data. No patch or sample is sent.",juce::dontSendNotification);
+   heading.setText("LOCAL SNAPSHOT  |  Read-only. Archived patches are not verified hardware contents.",juce::dontSendNotification);
    heading.setColour(juce::Label::textColourId,StudioLook::ink());
    heading.setJustificationType(juce::Justification::centredLeft);
+   heading.setFont(juce::Font(juce::FontOptions(14.0f,juce::Font::bold)));
    selection.setMultiLine(true,true);selection.setReadOnly(true);
    selection.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
    selection.setColour(juce::TextEditor::textColourId,StudioLook::ink());
@@ -62,7 +63,7 @@ private:
    allocationView.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
    allocationView.setColour(juce::TextEditor::textColourId,StudioLook::ink());
    allocationView.setText(allocationReport,false);
-   for(auto* tab:{&hierarchyTab,&treeTab,&allocationTab})tab->getProperties().set("sy85KeyKind",4);
+   for(auto* tab:{&hierarchyTab,&treeTab,&allocationTab})tab->setWantsKeyboardFocus(true);
    copy.onClick=[this]{
     juce::SystemClipboard::copyTextToClipboard(mode==View::allocation?allocationReport:mode==View::hierarchy?hierarchy.report():report);
    };
@@ -73,7 +74,8 @@ private:
    addChildComponent(selection);addChildComponent(tree);addChildComponent(allocationView);addChildComponent(hierarchy);
    addChildComponent(allocationTab);allocationTab.setVisible(allocationReport.isNotEmpty());
    hierarchy.onDraftChanged=[this](const sy85::studio::Project& p,bool draft){
-    heading.setText(draft?"OFFLINE DRAFT | Edits do not affect the hardware or host project.\nSave draft to retain changes across application restarts.":"Local snapshot only | Archived candidates are not verified hardware contents.\nReopen to inspect current data. No patch or sample is sent.",juce::dontSendNotification);
+    heading.setText(draft?"OFFLINE DRAFT  |  Save to keep your edits. No MIDI or hardware changes.":"LOCAL SNAPSHOT  |  Read-only. Archived patches are not verified hardware contents.",juce::dontSendNotification);
+    heading.setColour(juce::Label::textColourId,draft?StudioLook::accent():StudioLook::ink());
     if(auto row=sy85::studio::dependencyTree(p)){
      tree.setRootItem(nullptr);root=std::make_unique<Item>(*row,selection,0);
      tree.setRootItem(root.get());root->setOpen(true);
@@ -88,7 +90,7 @@ private:
     show(mode);
    };
    show(initial);
-   setSize(880,580);
+   setSize(960,620);
   }
   ~Panel()override{tree.setRootItem(nullptr);}
   void show(View next){
@@ -101,7 +103,7 @@ private:
   }
   void resized()override{
    auto r=getLocalBounds().reduced(12);
-   heading.setBounds(r.removeFromTop(52));
+   heading.setBounds(r.removeFromTop(32));
    auto bottom=r.removeFromBottom(36);copy.setBounds(bottom.removeFromRight(std::min(165,bottom.getWidth()/3)).reduced(2));
    const int count=allocationTab.isVisible()?3:2;
    hierarchyTab.setBounds(bottom.removeFromLeft(bottom.getWidth()/count).reduced(2));
