@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.1";
+static constexpr char studioDisplayVersion[]="2.0-dev.2";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -784,7 +784,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    menu.addItem(12,"Automatic Song selection (stopped SY85)",canProbeSongSetup(),automaticSongSelection);
   }
   if(showPerformance&&!showMulti)performancePanel.addPatchActions(menu);
-  menu.addItem(33,"Inspect asset dependencies (read-only)",!libraryBusy());
+  menu.addItem(33,"Asset workspace (offline)",!libraryBusy());
   menu.addSeparator();menu.addItem(30,"Undo (Ctrl+Z)",canHistory(false));menu.addItem(31,"Redo (Ctrl+Y)",canHistory(true));
   menu.addSeparator();menu.addItem(3,import.getButtonText(),!libraryBusy());menu.addItem(4,save.getButtonText(),save.isEnabled()&&!slotUnconfirmed);
   menu.addSeparator();
@@ -1472,6 +1472,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  std::unique_ptr<DeviceWindow> deviceWindow;
  std::unique_ptr<DependencyWindow> dependencyWindow;
  void openDependencyTree(){
+  if(dependencyWindow&&dependencyWindow->hasDraft()){dependencyWindow->setVisible(true);dependencyWindow->toFront(true);return;}
   // Capture local state under the processor's existing snapshot lock; this
   // never calls setStateInformation, sends MIDI or changes device authority.
   juce::MemoryBlock state;processor.getStateInformation(state);
@@ -2116,7 +2117,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   menu.addItem(2,"Export dependency report (.txt)",valid(mu));
   menu.addItem(3,"Export embedded patch backup (.syx)",!backup.empty());
   menu.addItem(4,"Remove embedded backup from project",!backup.empty());
-  menu.addItem(5,"Inspect asset dependencies (read-only)",valid(mu));
+  menu.addItem(5,"Asset workspace (offline)",valid(mu));
   auto epoch=processor.midiEpoch();
   menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&multiPanel),
    [safe=juce::Component::SafePointer<Editor>(this),epoch](int choice){

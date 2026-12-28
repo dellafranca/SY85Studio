@@ -21,6 +21,7 @@ tests += [("studio_asset_graph","StudioAssetGraphTests.cpp",[]),("studio_project
 tests.append(("studio_dependencies","StudioDependenciesTests.cpp",[fixture]))
 tests.append(("studio_arrangement_plan","StudioArrangementPlanTests.cpp",[fixture]))
 tests.append(("studio_hierarchy","StudioHierarchyTests.cpp",[fixture]))
+tests.append(("studio_draft","StudioDraftTests.cpp",[]))
 tests=[(name,"Tests/"+src,args) for name,src,args in tests]
 tests += [(name,"Wave/test_"+name+".cpp",[]) for name in
  "wave1 pcm envelope filter sds sds_receive sds_session midi_framer sds_transport wav audition panic sds_encode".split()]

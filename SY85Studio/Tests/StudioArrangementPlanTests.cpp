@@ -1,5 +1,6 @@
 #include "StudioCore/ArrangementPlan.h"
 #include "StudioCore/ProjectCodec.h"
+#include "StudioCore/GraphDraft.h"
 #include <cassert>
 #include <fstream>
 #include <iterator>
@@ -56,6 +57,22 @@ int main(int argc,char** argv){
   auto txt=arrangementPlanText(a);assert(txt.find("30-note nominal polyphony")!=std::string::npos&&txt.find("shared DSP units")!=std::string::npos&&txt.find("readback")!=std::string::npos);
   auto encoded=project::encode(p);assert(encoded);auto round=project::decode(*encoded);assert(round);
   assert(arrangementPlanText(plan(*round))==txt);
+ }
+ // Editing a real imported native graph removes candidate qualification.
+ // Undo restores it without recycling detached IDs or changing source bytes.
+ {
+  auto imported=import(multi(4),archive);GraphDraft d(imported);
+  assert(plan(d.project()).allArchived());
+  assert(d.detachInstrument(0,d.generation()));
+  auto detached=d.project().graph.get<Arrangement>(imported.active)->tracks[0].instrument;
+  auto changed=plan(d.project());
+  assert(changed.rows[0].status==AllocationStatus::needsMapping&&changed.rows[1].status==AllocationStatus::archivedNative);
+  assert(d.detachSound(detached,0,d.generation()));
+  assert(plan(d.project()).rows[0].status==AllocationStatus::needsMapping);
+  assert(d.undo(d.generation())&&d.undo(d.generation()));
+  assert(plan(d.project()).allArchived());
+  assert(d.project().originalV1==imported.originalV1&&d.project().graph.nextId()>detached);
+  assert(d.redo(d.generation())&&plan(d.project()).rows[0].status==AllocationStatus::needsMapping);
  }
  // Sparse channels, rearrangement by channel, duplicate channel conflict.
  auto p=import(multi(1),archive);

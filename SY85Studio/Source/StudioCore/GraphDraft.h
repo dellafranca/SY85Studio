@@ -1,0 +1,144 @@
+#pragma once
+#include "ProjectCodec.h"
+#include <deque>
+#include <string_view>
+
+namespace sy85::studio {
+// Local graph transactions only. History is bounded and restores project-local
+// IDs without ever reusing a detached ID, even after undo and a new branch.
+class GraphDraft {
+ struct History { Bytes bytes; std::string label; };
+ static constexpr size_t maxHistory=24,maxHistoryBytes=64*1024*1024;
+ Project current_;
+ Id highWater_;
+ uint64_t generation_=1;
+ std::deque<History> undo_,redo_;
+ std::string message_="Local draft ready. Select a track or layer.";
+ static size_t byteCount(const std::deque<History>& history){
+  size_t n=0;for(const auto& h:history)n+=h.bytes.size();return n;
+ }
+ static void push(std::deque<History>& history,History entry){
+  history.push_back(std::move(entry));
+  while(history.size()>maxHistory||byteCount(history)>maxHistoryBytes)history.pop_front();
+ }
+ bool fail(std::string s){message_=std::move(s);return false;}
+ bool guard(uint64_t expected){return expected==generation_||fail("Selection changed. Select the target again.");}
+ static std::string independentName(const Node& node){
+  constexpr std::string_view suffix=" (independent)";
+  return node.name.substr(0,maxText-suffix.size())+std::string(suffix);
+ }
+ template<typename F> bool change(uint64_t expected,std::string label,F edit){
+  if(!guard(expected))return false;
+  auto next=current_;
+  if(!edit(next.graph))return false;
+  if(next==current_)return fail("No change.");
+  auto before=project::encode(current_),after=project::encode(next);
+  if(!before||!after)return fail("Draft exceeds graph limits. No change made.");
+  push(undo_,{std::move(*before),label});redo_.clear();
+  current_=std::move(next);highWater_=std::max(highWater_,current_.graph.nextId());
+  ++generation_;message_=std::move(label)+". Local draft only.";return true;
+ }
+ template<class T> static bool replace(Graph& graph,Id id,const T& value){
+  auto n=graph.find(id);return n&&graph.replace(id,n->revision,n->name,value,n->origin);
+ }
+ bool editable(const Graph& graph,Id id){
+  // Disabled uses count too; changes must not silently alter another track.
+  if(graph.usedBy(id).size()>1)return fail("Instrument is shared. Select its track and make it independent first.");
+  return true;
+ }
+ bool reachableInstrument(Id id)const{
+  return current_.graph.get<Instrument>(id)&&current_.graph.closure(current_.active).count(id)!=0;
+ }
+ bool replay(uint64_t expected,std::deque<History>& from,std::deque<History>& to,const char* verb){
+  if(!guard(expected))return false;
+  if(from.empty())return fail("No history available.");
+  auto restored=project::decode(from.back().bytes);
+  auto prior=project::encode(current_);
+  if(!restored||!prior)return fail("History unavailable. No change made.");
+  auto graph=Graph::restore(restored->graph.nodes(),highWater_);
+  if(!graph)return fail("History graph invalid. No change made.");
+  restored->graph=std::move(*graph);
+  auto label=from.back().label;
+  push(to,{std::move(*prior),label});from.pop_back();
+  current_=std::move(*restored);++generation_;
+  message_=std::string(verb)+" "+label+". Local draft only.";return true;
+ }
+public:
+ explicit GraphDraft(Project p):current_(std::move(p)),highWater_(current_.graph.nextId()){}
+ const Project& project()const{return current_;}
+ uint64_t generation()const{return generation_;}
+ const std::string& message()const{return message_;}
+ bool canUndo()const{return !undo_.empty();}
+ bool canRedo()const{return !redo_.empty();}
+ bool undo(uint64_t expected){return replay(expected,undo_,redo_,"Undid");}
+ bool redo(uint64_t expected){return replay(expected,redo_,undo_,"Redid");}
+private:
+ template<class F> bool track(size_t index,uint64_t expected,std::string label,F edit){
+  return change(expected,std::move(label),[&](Graph& g){
+   auto a=g.get<Arrangement>(current_.active);
+   if(!a||index>=a->tracks.size())return fail("Select an arrangement track.");
+   auto revised=*a;auto& t=revised.tracks[index];
+   if(!edit(g,t))return false;
+   if(revised==*a)return fail("No change.");
+   return replace(g,current_.active,revised)||fail("Invalid track edit.");
+  });
+ }
+public:
+ bool assignTrack(size_t index,Id target,uint64_t expected){
+  return track(index,expected,"Assigned Instrument",[&](Graph& g,Track& t){
+   if(target&&!g.get<Instrument>(target))return fail("Choose an existing Instrument.");
+   if(!target&&t.enabled)return fail("Disable track before clearing its Instrument.");
+   t.instrument=target;return true;
+  });
+ }
+ bool enableTrack(size_t index,bool enabled,uint64_t expected){
+  return track(index,expected,enabled?"Enabled track":"Disabled track",[&](Graph&,Track& t){
+   if(enabled&&!t.instrument)return fail("Assign an Instrument before enabling.");
+   t.enabled=enabled;return true;
+  });
+ }
+ bool detachInstrument(size_t index,uint64_t expected){
+  return track(index,expected,"Made Instrument independent",[&](Graph& g,Track& t){
+   auto n=g.find(t.instrument);if(!n)return fail("Track has no Instrument.");
+   auto id=g.clone(t.instrument,independentName(*n));
+   if(!id)return fail("Could not copy Instrument.");
+   t.instrument=*id;return true;
+  });
+ }
+private:
+ template<class F> bool layer(Id id,size_t index,uint64_t expected,std::string label,F edit){
+  return change(expected,std::move(label),[&](Graph& g){
+   if(!reachableInstrument(id))return fail("Select an Instrument in this hierarchy.");
+   auto i=g.get<Instrument>(id);
+   if(!i||index>=i->layers.size())return fail("Select a layer.");
+   if(!editable(g,id))return false;
+   auto revised=*i;
+   if(!edit(g,revised.layers[index]))return false;
+   if(revised==*i)return fail("No change.");
+   return replace(g,id,revised)||fail("Invalid layer edit.");
+  });
+ }
+public:
+ bool assignLayer(Id id,size_t index,Id target,uint64_t expected){
+  return layer(id,index,expected,"Assigned Sound",[&](Graph& g,Layer& l){
+   if(target&&!g.get<Sound>(target))return fail("Choose an existing Sound.");
+   if(!target&&l.enabled)return fail("Disable layer before clearing its Sound.");
+   l.sound=target;return true;
+  });
+ }
+ bool enableLayer(Id id,size_t index,bool enabled,uint64_t expected){
+  return layer(id,index,expected,enabled?"Enabled layer":"Disabled layer",[&](Graph&,Layer& l){
+   if(enabled&&!l.sound)return fail("Assign a Sound before enabling.");
+   l.enabled=enabled;return true;
+  });
+ }
+ bool detachSound(Id id,size_t index,uint64_t expected){
+  return layer(id,index,expected,"Made Sound independent",[&](Graph& g,Layer& l){
+   auto n=g.find(l.sound);if(!n)return fail("Layer has no Sound.");
+   auto copy=g.clone(l.sound,independentName(*n));
+   if(!copy)return fail("Could not copy Sound.");
+   l.sound=*copy;return true;
+  });
+ }
+};
+}

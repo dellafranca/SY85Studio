@@ -1,11 +1,11 @@
 #pragma once
 #include "StudioLook.h"
 #include "StudioCore/DependencyTree.h"
+#include "StudioCore/ArrangementPlan.h"
 #include "HierarchyPanel.h"
 
 // Standalone and plug-in use the same editor-owned modeless snapshot window.
-// The window owns only a presentation of immutable imported data; no MIDI,
-// processor or edit callbacks.
+// The window owns local graph snapshots and draft edits, never MIDI or native patch access.
 class DependencyWindow final : public juce::DocumentWindow {
 public:
  enum class View {hierarchy,tree,allocation};
@@ -71,7 +71,22 @@ private:
    allocationTab.onClick=[this]{show(View::allocation);};
    addAndMakeVisible(heading);addAndMakeVisible(copy);addAndMakeVisible(hierarchyTab);addAndMakeVisible(treeTab);
    addChildComponent(selection);addChildComponent(tree);addChildComponent(allocationView);addChildComponent(hierarchy);
-   if(allocationReport.isNotEmpty())addAndMakeVisible(allocationTab);
+   addChildComponent(allocationTab);allocationTab.setVisible(allocationReport.isNotEmpty());
+   hierarchy.onDraftChanged=[this](const sy85::studio::Project& p,bool draft){
+    heading.setText(draft?"OFFLINE DRAFT | Edits do not affect the hardware or host project.\nSave draft to retain changes across application restarts.":"Local snapshot only | Archived candidates are not verified hardware contents.\nReopen to inspect current data. No patch or sample is sent.",juce::dontSendNotification);
+    if(auto row=sy85::studio::dependencyTree(p)){
+     tree.setRootItem(nullptr);root=std::make_unique<Item>(*row,selection,0);
+     tree.setRootItem(root.get());root->setOpen(true);
+     selection.setText("Select a row for source details. Repeated asset IDs indicate shared dependencies.",false);
+     report=juce::String(sy85::studio::dependencyTreeText(*row));
+     if(draft)report=report.replace("Local dependency snapshot","OFFLINE draft dependencies");
+    }
+    allocationReport.clear();
+    if(auto plan=sy85::studio::planArrangement(p,p.active))allocationReport=juce::String(sy85::studio::arrangementPlanText(*plan));
+    allocationView.setText(allocationReport,false);
+    allocationTab.setVisible(allocationReport.isNotEmpty());
+    show(mode);
+   };
    show(initial);
    setSize(880,580);
   }
@@ -103,11 +118,12 @@ public:
                            sy85::studio::HierarchySelection selected={},View mode=View::hierarchy)
   :juce::DocumentWindow("SY85 Studio | Asset workspace",StudioLook::bg(),closeButton,false),
    panel(root,std::move(plan),std::move(project),selected,mode){
-  setContentNonOwned(&panel,true);setResizable(true,true);setResizeLimits(560,480,1600,1200);
+  setContentNonOwned(&panel,true);setResizable(true,true);setResizeLimits(650,620,1600,1200);
  }
  sy85::studio::HierarchySelection selection()const{return panel.hierarchy.selection();}
  sy85::studio::Kind rootKind()const{return panel.hierarchy.rootKind();}
  View currentView()const{return panel.mode;}
+ bool hasDraft()const{return panel.hierarchy.hasDraft();}
  ~DependencyWindow()override{clearContentComponent();}
  void closeButtonPressed()override{setVisible(false);}
 };
