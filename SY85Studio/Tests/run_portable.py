@@ -19,6 +19,7 @@ tests=[("v097","V097Tests.cpp",[]),("v095","V095Tests.cpp",[fixture]),("v094","V
 tests.append(("v100_state_compatibility","V100StateCompatibilityTests.cpp",["Tests/fixtures/v100-project-state.hex"]))
 tests += [("studio_asset_graph","StudioAssetGraphTests.cpp",[]),("studio_project_codec","StudioProjectCodecTests.cpp",[fixture,"Tests/fixtures/v100-project-state.hex"])]
 tests.append(("studio_dependencies","StudioDependenciesTests.cpp",[fixture]))
+tests.append(("studio_arrangement_plan","StudioArrangementPlanTests.cpp",[fixture]))
 tests=[(name,"Tests/"+src,args) for name,src,args in tests]
 tests += [(name,"Wave/test_"+name+".cpp",[]) for name in
  "wave1 pcm envelope filter sds sds_receive sds_session midi_framer sds_transport wav audition panic sds_encode".split()]

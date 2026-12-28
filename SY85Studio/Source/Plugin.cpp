@@ -25,6 +25,7 @@
 #include "StudioLook.h"
 #include "DeviceWindow.h"
 #include "DependencyWindow.h"
+#include "StudioCore/ArrangementPlan.h"
 #include "StudioCore/LegacyProject.h"
 #include "InstrumentBrand.h"
 #include "EditorLayout.h"
@@ -1475,7 +1476,10 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   auto project=sy85::studio::preserveLegacyProject({static_cast<const uint8_t*>(state.getData()),state.getSize()});
   auto tree=project?sy85::studio::dependencyTree(*project):std::nullopt;
   if(!tree){append("No valid local patch snapshot for asset dependencies");return;}
-  dependencyWindow=std::make_unique<DependencyWindow>(*tree);
+  juce::String allocationReport;
+  if(auto plan=sy85::studio::planArrangement(*project,project->active))
+   allocationReport=juce::String(sy85::studio::arrangementPlanText(*plan));
+  dependencyWindow=std::make_unique<DependencyWindow>(*tree,std::move(allocationReport));
   dependencyWindow->setLookAndFeel(&getLookAndFeel());
   dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,880,620);
   dependencyWindow->setVisible(true);dependencyWindow->toFront(true);

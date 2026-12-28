@@ -30,12 +30,13 @@ class DependencyWindow final : public juce::DocumentWindow {
  };
  struct Panel final:juce::Component{
   juce::Label heading;
-  juce::TextButton copy{"Copy dependency tree"};
-  juce::TextEditor selection;
+  juce::TextButton copy{"Copy dependency tree"}, allocationToggle{"Allocation preview"};
+  juce::TextEditor selection, allocationView;
   juce::TreeView tree;
   std::unique_ptr<Item> root;
-  juce::String report;
-  explicit Panel(const sy85::studio::DependencyRow& row){
+  juce::String report,allocationReport;
+  bool showAllocation=false;
+  explicit Panel(const sy85::studio::DependencyRow& row,juce::String plan):allocationReport(std::move(plan)){
    heading.setText("Local snapshot only | Archived candidates are not verified hardware contents.\nReopen to inspect current data. No patch or sample is sent.",juce::dontSendNotification);
    heading.setColour(juce::Label::textColourId,StudioLook::ink());
    heading.setJustificationType(juce::Justification::centredLeft);
@@ -50,8 +51,21 @@ class DependencyWindow final : public juce::DocumentWindow {
    tree.setRootItem(root.get());root->setOpen(true);
    selection.setText("Select a row for source details. Repeated asset IDs indicate shared dependencies.",false);
    report=juce::String(sy85::studio::dependencyTreeText(row));
-   copy.onClick=[this]{juce::SystemClipboard::copyTextToClipboard(report);};
+   allocationView.setMultiLine(true,true);allocationView.setReadOnly(true);
+   allocationView.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
+   allocationView.setColour(juce::TextEditor::textColourId,StudioLook::ink());
+   allocationView.setText(allocationReport,false);
+   copy.onClick=[this]{juce::SystemClipboard::copyTextToClipboard(showAllocation?allocationReport:report);};
+   allocationToggle.onClick=[this]{
+    showAllocation=!showAllocation;
+    allocationToggle.setButtonText(showAllocation?"Dependency tree":"Allocation preview");
+    copy.setButtonText(showAllocation?"Copy allocation preview":"Copy dependency tree");
+    tree.setVisible(!showAllocation);selection.setVisible(!showAllocation);
+    allocationView.setVisible(showAllocation);resized();
+   };
    addAndMakeVisible(heading);addAndMakeVisible(copy);addAndMakeVisible(selection);addAndMakeVisible(tree);
+   addChildComponent(allocationView);
+   if(allocationReport.isNotEmpty())addAndMakeVisible(allocationToggle);
    setSize(880,580);
   }
   ~Panel()override{tree.setRootItem(nullptr);}
@@ -59,14 +73,16 @@ class DependencyWindow final : public juce::DocumentWindow {
    auto r=getLocalBounds().reduced(12);
    heading.setBounds(r.removeFromTop(52));
    auto bottom=r.removeFromBottom(36);copy.setBounds(bottom.removeFromRight(205).reduced(2));
+   if(allocationToggle.isVisible())allocationToggle.setBounds(bottom.removeFromLeft(205).reduced(2));
+   allocationView.setBounds(r);
    selection.setBounds(r.removeFromBottom(92).reduced(0,4));
    tree.setBounds(r);
   }
  };
  Panel panel;
 public:
- explicit DependencyWindow(const sy85::studio::DependencyRow& root)
-  :juce::DocumentWindow("SY85 Studio | Asset dependencies",StudioLook::bg(),closeButton,false),panel(root){
+ explicit DependencyWindow(const sy85::studio::DependencyRow& root,juce::String plan={})
+  :juce::DocumentWindow("SY85 Studio | Asset dependencies",StudioLook::bg(),closeButton,false),panel(root,std::move(plan)){
   setContentNonOwned(&panel,true);setResizable(true,true);setResizeLimits(560,340,1600,1200);
  }
  ~DependencyWindow()override{clearContentComponent();}
