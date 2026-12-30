@@ -21,8 +21,8 @@ int main(){
  // The inner panel at Windows minimum 650x620 is smaller after title,
  // header, tabs and margins; test tighter than those expected bounds.
  for(int w:{626,700,856,936,1200,1576})for(int h:{480,500,532,580,650,1100})
- for(bool multi:{false,true})for(bool editing:{false,true})for(bool zones:{false,true}){
-  auto l=workspace(w,h,multi,editing,zones);
+ for(bool multi:{false,true})for(bool editing:{false,true})for(bool zones:{false,true})for(bool audition:{false,true}){
+  auto l=workspace(w,h,multi,editing,zones,audition);
   assert(inside({0,0,w,h},l.canvas)&&inside({0,0,w,h},l.sidebar)&&!intersects(l.canvas,l.sidebar));
   assert(l.sidebar.w>=272);
   noOverlap(l.canvas,l.lanes);
@@ -60,8 +60,9 @@ int main(){
   auto natural=(l.canvas.h-7*(int(laneCount)-first-1))/(int(laneCount)-first);
   const int minSound=group.w<350?(zones?124:96):(zones?102:68);
   if(natural>=minSound)assert(std::abs(l.lanes.back().h-l.lanes[first].h)<=1);
-  assert(l.details.h>=70&&l.details.w>=240);
-  std::array controls{l.selectedHeading,l.selectedTitle,l.context,l.details,l.assignHeading,l.search,l.targets,l.assign,l.detach,l.enable,
+  assert(l.details.h>=(audition?37:70)&&l.details.w>=240);
+  assert(l.audition.empty()!=audition);
+  std::array controls{l.selectedHeading,l.selectedTitle,l.context,l.details,l.audition,l.assignHeading,l.search,l.targets,l.assign,l.detach,l.enable,
    l.draftHeading,l.edit,l.open,l.undo,l.redo,l.save,l.discard,l.importLibrary,l.importSyx,l.status};
   noOverlap(l.sidebar,controls);
   if(editing){

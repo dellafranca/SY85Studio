@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.5";
+static constexpr char studioDisplayVersion[]="2.0-dev.6";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1100,7 +1100,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  void refreshEffects(){
   voiceEffects.setSnapshot({static_cast<const uint8_t*>(voice.getData()),voice.getSize()},processor.hardwareLive()&&hasInput()&&hasOutput(),libraryBusy()||slotUnconfirmed);
  }
- bool voiceControlsReady()const{return !showPerformance&&!showMulti&&voice.getSize()==239&&!slotUnconfirmed&&!processor.recallBusy();}
+ bool voiceControlsReady()const{return !workspaceAudition.active()&&!showPerformance&&!showMulti&&voice.getSize()==239&&!slotUnconfirmed&&!processor.recallBusy();}
  void syncPanel(){if(showPerformance||showMulti)return;juce::ScopedValueSetter<bool> guard(syncingUi,true);compare.setEnabled(voiceControlsReady()&&originalVoice.getSize()==239);envelope.setEnabled(voiceControlsReady());if(voice.getSize()==239)processor.applyNativeVoice({static_cast<const uint8_t*>(voice.getData()),voice.getSize()});scrollBody.repaint();for(int j=0;j<8;++j){int i=visibleIds[j]; if(i<0)continue; auto& p=sy85::parameters[i]; sliders[j].setEnabled(voiceControlsReady()&&!sy85::isEffectType(p));functions[j].setToggleState(i==selected,juce::dontSendNotification); if(sy85::isEffectType(p)&&voice.getSize()==239)sliders[j].setTooltip(juce::String(sy85::fx::name(static_cast<const uint8_t*>(voice.getData())[p.offset]).data())+" | Use named selector below");
  if(voice.getSize()==239 && dragGesture[j]<0)sliders[j].setValue(static_cast<const uint8_t*>(voice.getData())[p.offset],juce::dontSendNotification);} if(voice.getSize()!=239)lcd.setText("No voice loaded",juce::dontSendNotification);if(voice.getSize()==239){auto d=static_cast<const char*>(voice.getData());auto name=juce::String::fromUTF8(d+105,8).trim();auto desc=juce::String(sy85::patches::category(name.toStdString()));auto w=sy85::waves::reference({static_cast<const uint8_t*>(voice.getData()),voice.getSize()});if(w.preset()&&w.number>=1&&w.number<=244)desc+=" / "+juce::String(sy85::waves::names[w.number].data());lcd.setText("VOICE EDIT   "+name+"\n"+page.getText()+" | "+desc,juce::dontSendNotification);} refreshEffects();if(showEnvelope)envelope.setModel(sy85::eg::forPage(page.getSelectedId()-1),{static_cast<const uint8_t*>(voice.getData()),voice.getSize()},selected); }
  void loadPage(){juce::ScopedValueSetter<bool> guard(syncingUi,true);for(int k=0;k<11;++k)sectionButtons[k].setToggleState(k==page.getSelectedId()-1,juce::dontSendNotification);int n=page.getSelectedId()-1;if(n<0||n>=(int)pages.size())return;auto controls=pageControls();for(int j=0;j<8;++j){int i=j<(int)controls.size()?controls[j]:-1;visibleIds[j]=i;sliders[j].setVisible(!showPerformance&&!showMulti);labels[j].setVisible(!showPerformance&&!showMulti);functions[j].setVisible(!showPerformance&&!showMulti);functions[j].setEnabled(i>=0);if(i>=0){auto& p=sy85::parameters[i];labels[j].setText(p.name,juce::dontSendNotification);sliders[j].setTooltip(sy85::isEffectType(p)?"Use named FX selector below; algorithm changes read back the hardware.":"");sliders[j].setRange(p.minimum,p.maximum,1);}else{labels[j].setText("",juce::dontSendNotification);functions[j].setToggleState(false,juce::dontSendNotification);sliders[j].setEnabled(false);sliders[j].setRange(0,127,1);sliders[j].setValue(0,juce::dontSendNotification);}}updateEnvelopeControls();syncPanel();}
@@ -1471,7 +1471,114 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
 
  std::unique_ptr<DeviceWindow> deviceWindow;
  std::unique_ptr<DependencyWindow> dependencyWindow;
+ sy85::studio::VoiceAudition workspaceAudition;
+ uint64_t workspaceAuditionEpoch=0;
+ int workspaceAuditionChannel=1;
+ juce::MidiOutput* workspaceAuditionOutput=nullptr;
+ juce::File workspaceRecovery;
+ bool workspaceAuditionRoute()const{
+  return processor.standalone()&&workspaceAuditionEpoch==processor.midiEpoch()&&
+   workspaceAuditionOutput==output.get()&&hasInput()&&hasOutput()&&!processor.isNative()&&
+   workspaceAuditionChannel==hardwareBrowser.receiveChannel();
+ }
+ bool workspaceAuditionAuthority(){
+  if(!workspaceAuditionRoute()||showMulti||showPerformance||processor.recallBusy()||
+     processor.readMulti().active||processor.readPerformance().active)return false;
+  auto raw=historySnapshot();
+  return sy85::validSessionVoice(raw)&&sy85::editVoice(raw,raw[211])==workspaceAudition.original();
+ }
+ void finishWorkspaceAudition(){
+  using R=sy85::studio::VoiceAudition::Result;
+  const bool sameRoute=workspaceAuditionRoute();
+  const auto result=workspaceAudition.result();
+  const bool verified=(result==R::restored||result==R::restoredNoNote)&&workspaceAuditionAuthority();
+  if(sameRoute){
+   if(!verified)processor.clearOutgoingMidi();
+   stopDirectPreview();processor.releaseTestNote();
+   if(workspaceAudition.exitHeld()){
+    auto release=sy85::remoteExit(false);sendMidi(juce::MidiMessage(release.data(),int(release.size())));
+   }
+  }else directPreview={};
+  slotUnconfirmed=!verified;dirty=false;
+  if(verified)processor.markHardwareReady(true);
+  else {processor.disarmAutomation(true);readQuarantineUntil=nowMs()+2500;}
+  auto message=verified?juce::String(workspaceAudition.reason()):
+     juce::String("Audition stopped | Receive current Voice before editing");
+  if(!verified&&workspaceAudition.candidateSent())message="Audition interrupted | Original not verified; see recovery backup in MIDI diagnostics";
+  append("Asset audition | "+juce::String(workspaceAudition.reason()));
+  if(workspaceRecovery!=juce::File{})append("Audition recovery backup: "+workspaceRecovery.getFullPathName());
+  if(dependencyWindow)dependencyWindow->auditioning(false,message);
+  workspaceAuditionEpoch=0;workspaceAuditionOutput=nullptr;loadParameter();refreshLibrary();
+ }
+ void cancelWorkspaceAudition(const char* why){
+  if(!workspaceAudition.active())return;
+  workspaceAudition.cancel(why);finishWorkspaceAudition();
+ }
+ void startWorkspaceAudition(sy85::studio::Bytes raw){
+  if(workspaceAudition.active()||!dependencyWindow)return;
+  if(!processor.standalone()){
+   dependencyWindow->auditioning(false,"Audition requires standalone SY85 Studio for this development build.");return;
+  }
+  if(showMulti||showPerformance){
+   dependencyWindow->auditioning(false,"Switch the main editor and SY85 to Voice mode, then reopen this draft.");return;
+  }
+  if(libraryBusy()||slotUnconfirmed||dirty||!processor.hardwareLive()||!hasInput()||!hasOutput()||
+     processor.isNative()||!sy85::validPreview({hardwareBrowser.receiveChannel(),60,90})||processor.midiEpoch()!=seenMidiEpoch||processor.hasOutgoingMidi()||
+     processor.bridgeConnection().hasPendingUiCommands()){
+   dependencyWindow->auditioning(false,"Receive a current Voice and wait for live editing before auditioning.");return;
+  }
+  // No stale readback or external selection may be pending when ownership begins.
+  if(processor.managedMidi()){
+   juce::MidiBuffer incoming;processor.drainSysEx(incoming);
+   for(const auto meta:incoming)handleIncomingMidiMessage(nullptr,meta.getMessage());
+  }
+  bool inboundPending=false;{juce::ScopedLock guard(lock);inboundPending=!received.isEmpty();}
+  if(inboundPending){dependencyWindow->auditioning(false,"MIDI activity pending; wait a moment and retry.");return;}
+  auto baseline=historySnapshot();
+  if(!workspaceAudition.start(baseline,raw,nowMs()))return;
+  stopDirectPreview();processor.releaseTestNote();processor.disarmAutomation(true);
+  voiceEffects.cancelAutoApply();envelope.cancelDrag();dirty=false;slotUnconfirmed=true;
+  workspaceAuditionEpoch=processor.midiEpoch();workspaceAuditionChannel=hardwareBrowser.receiveChannel();
+  workspaceAuditionOutput=output.get();workspaceRecovery=juce::File{};
+  dependencyWindow->auditioning(true,"AUDITION | Temporary Voice preview. Do not change the synth or MIDI settings.");
+  append("Asset audition | Reading original Voice before any temporary write");loadParameter();
+ }
+ void tickWorkspaceAudition(){
+  if(!workspaceAuditionAuthority()){cancelWorkspaceAudition("Connection, mode or local Voice changed; no further writes");return;}
+  directPreview.tick(nowMs(),[this](auto n,bool on){emitDirectPreview(n,on);});
+  if(processor.managedMidi()){
+   juce::MidiBuffer incoming;processor.drainSysEx(incoming);
+   for(const auto meta:incoming)handleIncomingMidiMessage(nullptr,meta.getMessage());
+  }
+  juce::StringArray copy;juce::Array<juce::MidiMessage> frames;
+  {juce::ScopedLock guard(lock);copy.swapWith(pending);frames.swapWith(received);}
+  for(auto& line:copy)append(line);
+  for(auto& m:frames){
+   if(!workspaceAudition.active())break;
+   const auto b=std::span<const uint8_t>(m.getRawData(),size_t(m.getRawDataSize()));
+   // Program/bank changes or a hardware parameter edit revoke authority.
+   if(!m.isSysEx()||(b.size()==11&&b[0]==0xf0&&b[1]==0x43&&b[3]==0x29&&b[4]!=6)){
+    workspaceAudition.cancel("Hardware changed during audition; no further writes");break;
+   }
+   workspaceAudition.receive(b,nowMs());
+  }
+  workspaceAudition.tick(nowMs(),!processor.hasOutgoingMidi(),[this](const auto& data){
+   bool sent=false;
+   return processor.withPatchAuthority(workspaceAuditionEpoch,false,[&]{
+     if(workspaceAuditionAuthority())sent=sendMidi(juce::MidiMessage(data.data(),int(data.size())));
+    })&&sent;
+  },[this](const auto& original){
+   auto folder=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+       .getChildFile("SY85Studio").getChildFile("Recovered Patches");
+   if(!folder.createDirectory().wasOk())return false;
+   auto file=folder.getNonexistentChildFile("Before asset audition",".syx");
+   if(!file.replaceWithData(original.data(),original.size()))return false;
+   workspaceRecovery=file;append("Original Voice backup: "+file.getFullPathName());return true;
+  },[this]{return workspaceAuditionAuthority()&&playAudition(workspaceAuditionChannel,60,90);});
+  if(!workspaceAudition.active())finishWorkspaceAudition();
+ }
  void openDependencyTree(){
+  if(workspaceAudition.active())return;
   if(dependencyWindow&&dependencyWindow->hasDraft()){dependencyWindow->setLibrary(processor.library());dependencyWindow->setVisible(true);dependencyWindow->toFront(true);return;}
   // Capture local state under the processor's existing snapshot lock; this
   // never calls setStateInformation, sends MIDI or changes device authority.
@@ -1489,6 +1596,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   }
   dependencyWindow=std::make_unique<DependencyWindow>(*tree,std::move(allocationReport),std::move(*project),previous,mode);
   dependencyWindow->setLibrary(processor.library());
+  dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));});
   dependencyWindow->setLookAndFeel(&getLookAndFeel());
   dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,960,660);
   dependencyWindow->setVisible(true);dependencyWindow->toFront(true);
@@ -1633,7 +1741,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
      ||processor.hasOutgoingMidi()||processor.bridgeConnection().hasPendingUiCommands()||!hasInput()||!hasOutput())return false;
   return hardwareBrowser.navigateShortcut(code==juce::KeyPress::leftKey?-1:1);
  }
- bool editBusy() const{return processor.recallBusy()||nowMs()<fxBulkUntil||deferredBrowse.active()||explicitMultiPending||infoStep>=0||previewLayer>=0||sdsActive()||multiDeadline||voiceDeadline||performanceDeadline||slotReadDue||pendingPfLoad||exitSequence.busy()||songModeSequence.busy()||songCatalog.active()||pendingBrowseSong>=0||setupProbeDeadline||nowMs()<readQuarantineUntil;}
+ bool editBusy() const{return workspaceAudition.active()||processor.recallBusy()||nowMs()<fxBulkUntil||deferredBrowse.active()||explicitMultiPending||infoStep>=0||previewLayer>=0||sdsActive()||multiDeadline||voiceDeadline||performanceDeadline||slotReadDue||pendingPfLoad||exitSequence.busy()||songModeSequence.busy()||songCatalog.active()||pendingBrowseSong>=0||setupProbeDeadline||nowMs()<readQuarantineUntil;}
  bool libraryBusy() const{return monitor.active()||editBusy();}
  bool browserBusy()const{return editBusy()||(monitor.active()&&!showPerformance);}
  void refreshLibrary(){librarian.setContext(!slotUnconfirmed&&(showPerformance?sy85::pf::validRaw(processor.readPerformance().raw):voice.getSize()==239),libraryBusy());hardwareBrowser.setContext(hasInput()&&hasOutput(),browserBusy(),libraryBusy());}
@@ -2387,6 +2495,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
  void transmit(){processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();processor.stopAudition();cancelExit();voiceDeadline=0;dirty=false;processor.disarmAutomation(true);pullVoice(); if(!hasOutput()||voice.getSize()!=239)return; try{auto b=sy85::editVoice({static_cast<const uint8_t*>(voice.getData()),voice.getSize()},static_cast<const uint8_t*>(voice.getData())[211]);if(sendMidi(juce::MidiMessage(b.data(),(int)b.size()))){processor.markHardwareReady(hasOutput());scheduleExit(sy85::RemoteExitSequence::Trigger::voiceSent);append("TX voice edit buffer queued; selected value "+juce::String((int)cutoff.getValue()));}}catch(const std::exception& e){append(e.what());}}
  void timerCallback() override {
+  if(workspaceAudition.active()){tickWorkspaceAudition();return;}
   finishPanelTrace();
   updateStandaloneTitle();
   #if JUCE_WINDOWS
@@ -2631,6 +2740,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   resized();
  }
  void scan(){
+  cancelWorkspaceAudition("MIDI ports rescanned");
   abortFxMonitor();voiceEffects.finishRead(false);performancePanel.finishEffectRead(false);
   stopDirectPreview();slots={};hardwareBrowser.clearSelection();
   connectionRead.reset();
@@ -2701,13 +2811,13 @@ public:
  for(auto* b:{&rxLog,&txLog}){b->setClickingTogglesState(true);b->onClick=[this]{if(!logPaused)rebuildLog();};}
  pauseLog.setClickingTogglesState(true);pauseLog.onClick=[this]{logPaused=pauseLog.getToggleState();pauseLog.setButtonText(logPaused?"Resume":"Pause");if(!logPaused)rebuildLog();};
  copyLog.onClick=[this]{juce::SystemClipboard::copyTextToClipboard(log.getText());};for(auto* c:std::initializer_list<juce::Component*>{&title,&inputs,&outputs,&refresh,&import,&save,&clear,&request,&send,&cutoff,&parameter,&compare,&log})addAndMakeVisible(c);
- inputs.onChange=[this]{if(!processor.usesDirectPorts())return;stopMonitor();slots={};hardwareBrowser.clearSelection();if(showMulti)disconnectMulti();songCatalog.clear();hardwareBrowser.setSongNames(songCatalog.entries());connectionRead.reset();processor.resetPerformanceProof();performanceDeadline=0;processor.disarmAutomation(true);dirty=false;cancelSds();if(input)input->stop();input.reset();int i=inputs.getSelectedId()-1;if(i>=0&&i<ins.size()){try{input=juce::MidiInput::openDevice(ins[i].identifier,this);if(input)input->start();append(input?"Input opened":"Input open failed: port busy or unavailable");}catch(...){input.reset();append("Input connection exception");}if(!input)inputs.setSelectedId(0,juce::dontSendNotification);}};
- outputs.onChange=[this]{if(!processor.usesDirectPorts())return;stopMonitor();slots={};hardwareBrowser.clearSelection();if(showMulti)disconnectMulti();songCatalog.clear();hardwareBrowser.setSongNames(songCatalog.entries());connectionRead.reset();processor.resetPerformanceProof();performanceDeadline=0;processor.disarmAutomation(true);cancelSds();dirty=false;output.reset();int i=outputs.getSelectedId()-1;if(i>=0&&i<outs.size()){try{output=juce::MidiOutput::openDevice(outs[i].identifier);append(output?"Output opened (no data sent)":"Output open failed: port busy or unavailable");}catch(...){output.reset();append("Output connection exception");}if(!output)outputs.setSelectedId(0,juce::dontSendNotification);}};
+ inputs.onChange=[this]{if(!processor.usesDirectPorts())return;cancelWorkspaceAudition("MIDI input changed");stopMonitor();slots={};hardwareBrowser.clearSelection();if(showMulti)disconnectMulti();songCatalog.clear();hardwareBrowser.setSongNames(songCatalog.entries());connectionRead.reset();processor.resetPerformanceProof();performanceDeadline=0;processor.disarmAutomation(true);dirty=false;cancelSds();if(input)input->stop();input.reset();int i=inputs.getSelectedId()-1;if(i>=0&&i<ins.size()){try{input=juce::MidiInput::openDevice(ins[i].identifier,this);if(input)input->start();append(input?"Input opened":"Input open failed: port busy or unavailable");}catch(...){input.reset();append("Input connection exception");}if(!input)inputs.setSelectedId(0,juce::dontSendNotification);}};
+ outputs.onChange=[this]{if(!processor.usesDirectPorts())return;cancelWorkspaceAudition("MIDI output changed");stopMonitor();slots={};hardwareBrowser.clearSelection();if(showMulti)disconnectMulti();songCatalog.clear();hardwareBrowser.setSongNames(songCatalog.entries());connectionRead.reset();processor.resetPerformanceProof();performanceDeadline=0;processor.disarmAutomation(true);cancelSds();dirty=false;output.reset();int i=outputs.getSelectedId()-1;if(i>=0&&i<outs.size()){try{output=juce::MidiOutput::openDevice(outs[i].identifier);append(output?"Output opened (no data sent)":"Output open failed: port busy or unavailable");}catch(...){output.reset();append("Output connection exception");}if(!output)outputs.setSelectedId(0,juce::dontSendNotification);}};
  addAndMakeVisible(followSynth);followSynth.setToggleState(true,juce::dontSendNotification);
  followSynth.setTooltip("Automatically read hardware-selected internal Voices and Performances. Off keeps the local patch and suspends live edits on hardware selection.");
  followSynth.onClick=[this]{processor.setHardwareFollow(followSynth.getToggleState(),hardwareBrowser.receiveChannel());if(!followSynth.getToggleState()&&hardwareRead){if(voiceDeadline||performanceDeadline)readQuarantineUntil=std::max({readQuarantineUntil,voiceDeadline?voiceDeadline+100:0,performanceDeadline?performanceDeadline+100:0});cancelPatchLoad();voiceDeadline=performanceDeadline=0;processor.bridgeConnection().discardCommands();processor.clearOutgoingMidi();slotUnconfirmed=true;append("Follow synth disabled | Readback cancelled");}};
  processor.setHardwareFollow(followSynth.getToggleState(),hardwareBrowser.receiveChannel());
- hardwareBrowser.onChannelChange=[this]{if(deferredBrowse.active()){cancelPatchLoad();processor.resetPerformanceProof();}voiceEffects.cancelAutoApply();performancePanel.cancelEffectAutoApply();stopMonitor();slots={};hardwareBrowser.clearSelection();hardwareFollow.reset();processor.setHardwareFollow(followSynth.getToggleState(),hardwareBrowser.receiveChannel());if(hardwareRead||slotRead){if(voiceDeadline||performanceDeadline)readQuarantineUntil=std::max({readQuarantineUntil,voiceDeadline?voiceDeadline+100:0,performanceDeadline?performanceDeadline+100:0});cancelPatchLoad();voiceDeadline=performanceDeadline=0;slotUnconfirmed=true;processor.bridgeConnection().discardCommands();processor.clearOutgoingMidi();}};
+ hardwareBrowser.onChannelChange=[this]{cancelWorkspaceAudition("MIDI channel changed");if(deferredBrowse.active()){cancelPatchLoad();processor.resetPerformanceProof();}voiceEffects.cancelAutoApply();performancePanel.cancelEffectAutoApply();stopMonitor();slots={};hardwareBrowser.clearSelection();hardwareFollow.reset();processor.setHardwareFollow(followSynth.getToggleState(),hardwareBrowser.receiveChannel());if(hardwareRead||slotRead){if(voiceDeadline||performanceDeadline)readQuarantineUntil=std::max({readQuarantineUntil,voiceDeadline?voiceDeadline+100:0,performanceDeadline?performanceDeadline+100:0});cancelPatchLoad();voiceDeadline=performanceDeadline=0;slotUnconfirmed=true;processor.bridgeConnection().discardCommands();processor.clearOutgoingMidi();}};
  addAndMakeVisible(autoExit);addAndMakeVisible(remoteExitButton);addAndMakeVisible(exitDelay);exitDelay.setRange(100,2000,100);exitDelay.setValue(500);exitDelay.setSliderStyle(juce::Slider::LinearHorizontal);exitDelay.setTextBoxStyle(juce::Slider::TextBoxRight,false,75,24);exitDelay.setTextValueSuffix(" ms");exitDelay.setTooltip("EXIT delay after a voice or Performance receive/send (minimum 300 ms after sending a patch)");autoExit.setTooltip("Automatically clear the synth MIDI message after voice or Performance receive/send");remoteExitButton.onClick=[this]{if(!hasOutput()||libraryBusy()){append("Remote EXIT requires MIDI output and no active transfer");return;}exitSequence.manual(nowMs());};autoExit.setToggleState(true,juce::dontSendNotification);save.setEnabled(false); send.setEnabled(false); compare.setEnabled(false); cutoff.setEnabled(false); cutoff.onDragStart=[this]{cutoffGesture=selected;historyGesture(true);processor.beginGesture(cutoffGesture);};cutoff.onDragEnd=[this]{processor.endGesture(cutoffGesture);cutoffGesture=-1;historyGesture(false);};cutoff.onValueChange=[this]{if(syncingUi||slotUnconfirmed)return;commit(cutoffGesture==selected); if(!sy85::isEffectType(sy85::parameters[selected])&&!bridgeMode()&&processor.hardwareLive()&&!sdsActive()&&hasOutput())dirty=true;}; compare.onClick=[this]{if(!voiceControlsReady()||originalVoice.getSize()!=239||selected<0||size_t(selected)>=sy85::automationCount)return;const auto& p=sy85::parameters[selected];int raw=static_cast<const uint8_t*>(originalVoice.getData())[p.offset];if(raw<p.minimum||raw>p.maximum){append("Original raw value outside mapped range; preserved in original dump.");return;}cutoff.setValue(raw,juce::sendNotificationSync);}; for(int i=0;i<(int)std::size(sy85::parameters);++i)parameter.addItem(sy85::parameters[i].name,i+1); parameter.setSelectedId(1,juce::dontSendNotification); parameter.onChange=[this]{if(dirty)timerCallback(); selected=parameter.getSelectedId()-1; if(selected>=0)loadParameter();}; cutoff.setRange(0,127,1); cutoff.setSliderStyle(juce::Slider::LinearHorizontal); cutoffLabel.setText("Filter cutoff",juce::dontSendNotification);
  request.onClick=[this]{if(libraryBusy())return;if(showMulti){requestMulti(multiPanel.selectedSong(),false);return;}if(showPerformance)requestPerformance();else requestCurrentVoice();};
  send.onClick=[this]{if(showMulti){requestMulti(multiPanel.selectedSong(),true);return;}if(libraryBusy()||slotUnconfirmed)return;if(showPerformance){transmitPerformance();return;}if(sdsActive())return;if(!hasOutput()){append("MIDI not connected. Check MIDI diagnostics.");return;}transmit();};
@@ -2840,7 +2950,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  bridgeStatus.setTooltip("Device Information | Read setup and inspect SysEx");
  bridgeStatus.setWantsKeyboardFocus(true);bridgeStatus.setInterceptsMouseClicks(true,false);
  bridgeStatus.setMouseCursor(juce::MouseCursor::PointingHandCursor);
- bridgeStatus.setFont(StudioLook::panelFont(15.5f,juce::Font::bold));addAndMakeVisible(bridgeSettings);bridgeSettings.onClick=[this]{launchBridge(false);};bridgeSettings.setTooltip("Recovery only: configure the remembered SysEx MIDI ports once.");routing.addItem(processor.standalone()?"JUCE settings MIDI":"Ableton MIDI / offline",1);if(processor.standalone())routing.addItem("Direct SysEx (host MIDI muted)",2);else routing.addItem("Ableton MIDI + automatic SysEx",3);routing.setSelectedId(static_cast<int>(processor.getRouting())+1,juce::dontSendNotification);routing.onChange=[this]{stopMonitor();if(showMulti)disconnectMulti();cancelSds();processor.bridgeConnection().flushUiCommands();processor.setRouting(static_cast<sy85::MidiRouting>(routing.getSelectedId()-1));scan();inputs.setEnabled(processor.usesDirectPorts());outputs.setEnabled(processor.usesDirectPorts());append(processor.getRouting()==sy85::MidiRouting::hybrid?"External bridge: host notes retained; automatic helper startup":processor.usesDirectPorts()?"Direct SysEx mode: select ports; host MIDI output muted":(processor.standalone()?"JUCE settings MIDI: select input and output in Audio/MIDI Settings":"Host MIDI mode: direct physical ports disabled; SysEx unavailable"));};parameter.setVisible(false);cutoff.setVisible(false);page.setSelectedId(1,juce::dontSendNotification);loadPage();diagnostics.setTooltip("Show or hide the MIDI diagnostics panel");diagnostics.onClick=[this]{startPanelTrace();showLog=!showLog;processor.workspace.diagnostics=showLog;diagnostics.setToggleState(showLog,juce::dontSendNotification);fitWings(sy85::ui::contentColumns(processor.workspace).left());if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();};scan();restoreSession();seenPerformanceRecall=processor.readPerformance().recallGeneration;seenMidiEpoch=processor.midiEpoch();if(processor.readMulti().active)setMultiView(false);else if(processor.readPerformance().active)setPerformanceView(true,false);updateModeStatus();
+ bridgeStatus.setFont(StudioLook::panelFont(15.5f,juce::Font::bold));addAndMakeVisible(bridgeSettings);bridgeSettings.onClick=[this]{launchBridge(false);};bridgeSettings.setTooltip("Recovery only: configure the remembered SysEx MIDI ports once.");routing.addItem(processor.standalone()?"JUCE settings MIDI":"Ableton MIDI / offline",1);if(processor.standalone())routing.addItem("Direct SysEx (host MIDI muted)",2);else routing.addItem("Ableton MIDI + automatic SysEx",3);routing.setSelectedId(static_cast<int>(processor.getRouting())+1,juce::dontSendNotification);routing.onChange=[this]{cancelWorkspaceAudition("MIDI routing changed");stopMonitor();if(showMulti)disconnectMulti();cancelSds();processor.bridgeConnection().flushUiCommands();processor.setRouting(static_cast<sy85::MidiRouting>(routing.getSelectedId()-1));scan();inputs.setEnabled(processor.usesDirectPorts());outputs.setEnabled(processor.usesDirectPorts());append(processor.getRouting()==sy85::MidiRouting::hybrid?"External bridge: host notes retained; automatic helper startup":processor.usesDirectPorts()?"Direct SysEx mode: select ports; host MIDI output muted":(processor.standalone()?"JUCE settings MIDI: select input and output in Audio/MIDI Settings":"Host MIDI mode: direct physical ports disabled; SysEx unavailable"));};parameter.setVisible(false);cutoff.setVisible(false);page.setSelectedId(1,juce::dontSendNotification);loadPage();diagnostics.setTooltip("Show or hide the MIDI diagnostics panel");diagnostics.onClick=[this]{startPanelTrace();showLog=!showLog;processor.workspace.diagnostics=showLog;diagnostics.setToggleState(showLog,juce::dontSendNotification);fitWings(sy85::ui::contentColumns(processor.workspace).left());if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();};scan();restoreSession();seenPerformanceRecall=processor.readPerformance().recallGeneration;seenMidiEpoch=processor.midiEpoch();if(processor.readMulti().active)setMultiView(false);else if(processor.readPerformance().active)setPerformanceView(true,false);updateModeStatus();
  editorViewport.setViewedComponent(&scrollBody,false);
  editorViewport.setScrollBarsShown(true,false);
  addAndMakeVisible(editorViewport);
@@ -2916,7 +3026,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   restoreEmbeddedWings();standalonePaint.detach();
   #endif
   if(auto* frame=titleWindow.getComponent())if(&frame->getLookAndFeel()==&centreTitleLook)frame->setLookAndFeel(previousWindowLook);
-  dependencyWindow.reset();deviceWindow.reset();editorViewport.setViewedComponent(nullptr,false);diagnosticViewport.setViewedComponent(nullptr,false);stopTimer();stopMonitor();if(showMulti)disconnectMulti();if(!processor.recallBusy()&&!processor.patchLive())processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();cancelSds();processor.bridgeConnection().flushUiCommands();processor.stopAudition();
+  cancelWorkspaceAudition("Editor closed");dependencyWindow.reset();deviceWindow.reset();editorViewport.setViewedComponent(nullptr,false);diagnosticViewport.setViewedComponent(nullptr,false);stopTimer();stopMonitor();if(showMulti)disconnectMulti();if(!processor.recallBusy()&&!processor.patchLive())processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();cancelSds();processor.bridgeConnection().flushUiCommands();processor.stopAudition();
   processor.bridgeConnection().setListening(false);
   if(!processor.keepBridge()&&processor.bridgeConnection().requested())processor.bridgeConnection().configure(false);
   for(auto i:dragGesture)if(i>=0)processor.endGesture(i);

@@ -74,7 +74,7 @@ private:
    addChildComponent(selection);addChildComponent(tree);addChildComponent(allocationView);addChildComponent(hierarchy);
    addChildComponent(allocationTab);allocationTab.setVisible(allocationReport.isNotEmpty());
    hierarchy.onDraftChanged=[this](const sy85::studio::Project& p,bool draft){
-    heading.setText(draft?"OFFLINE DRAFT  |  Save to keep your edits. No MIDI or hardware changes.":"LOCAL SNAPSHOT  |  Read-only. Archived patches are not verified hardware contents.",juce::dontSendNotification);
+    heading.setText(draft?"OFFLINE DRAFT  |  Assignments are local. Audition uses the temporary Voice buffer.":"LOCAL SNAPSHOT  |  Read-only. Archived patches are not verified hardware contents.",juce::dontSendNotification);
     heading.setColour(juce::Label::textColourId,draft?StudioLook::accent():StudioLook::ink());
     if(auto row=sy85::studio::dependencyTree(p)){
      tree.setRootItem(nullptr);root=std::make_unique<Item>(*row,selection,0);
@@ -115,6 +115,7 @@ private:
   }
  };
  Panel panel;
+ bool previewBusy=false;
 public:
  explicit DependencyWindow(const sy85::studio::DependencyRow& root,juce::String plan,sy85::studio::Project project,
                            sy85::studio::HierarchySelection selected={},View mode=View::hierarchy)
@@ -127,6 +128,16 @@ public:
  View currentView()const{return panel.mode;}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
  void setLibrary(const sy85::library::Collection& library){panel.hierarchy.setLibrary(library);}
+ void setAudition(std::function<void(sy85::studio::Bytes)> action){panel.hierarchy.setAudition(std::move(action));}
+ void auditioning(bool busy,juce::String message){
+  const bool wasBusy=previewBusy;previewBusy=busy;
+  panel.hierarchy.setAuditionBusy(busy);panel.hierarchy.setEnabled(!busy);
+  panel.heading.setText(message,juce::dontSendNotification);
+  panel.heading.setColour(juce::Label::textColourId,StudioLook::accent());
+  // The editor remains blocked during the temporary edit-buffer transaction.
+  if(busy&&!wasBusy)enterModalState(false,nullptr,false);
+  else if(!busy&&wasBusy)exitModalState(0);
+ }
  ~DependencyWindow()override{clearContentComponent();}
- void closeButtonPressed()override{setVisible(false);}
+ void closeButtonPressed()override{if(!previewBusy)setVisible(false);}
 };

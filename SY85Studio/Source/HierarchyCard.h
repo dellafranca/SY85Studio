@@ -70,7 +70,7 @@ public:
     g.drawText(detail,text,juce::Justification::centred,true);
    }else{
     g.setFont(juce::Font(juce::FontOptions(12.0f,juce::Font::bold)));
-    g.drawText(title+(dormant?"-":"+"),text,juce::Justification::centred,true);
+    g.drawFittedText(title+(dormant?"-":"+"),getLocalBounds().reduced(2,3),juce::Justification::centred,1,0.70f);
    }
   }else if(tall){
    auto top=text.removeFromTop(text.getHeight()/2+2);

@@ -49,13 +49,13 @@ struct WorkspaceLayout {
  Rect arrangement,instrument,sound,waveform,sample,zones;
  std::array<Rect,16> tracks;
  std::array<Rect,4> layers;
- Rect selectedHeading,selectedTitle,context,details,assignHeading,search,targets,assign,detach,enable,draftHeading,
+ Rect selectedHeading,selectedTitle,context,details,audition,assignHeading,search,targets,assign,detach,enable,draftHeading,
       edit,open,undo,redo,save,discard,importLibrary,importSyx,status;
 };
 // Geometry is shared with native JUCE bounds and portable regression tests.
 // Five visual lanes; Voice/Performance omit both Multi-only tiers.
 // The Sound lane contains three selectable cards, with a zone picker when mapped.
-inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool editing,bool hasZones){
+inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool editing,bool hasZones,bool auditionVisible=false){
  WorkspaceLayout l;Rect available=inset({0,0,std::max(0,width),std::max(0,height)},2,2);
  const int sideWidth=std::min(std::max(0,available.w-164),std::clamp(available.w*33/100,272,400));
  l.sidebar=takeRight(available,sideWidth,12);l.canvas=available;
@@ -89,6 +89,7 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  auto side=inset(l.sidebar,11,9);
  l.selectedHeading=takeTop(side,19,3);l.selectedTitle=takeTop(side,28,2);
  l.context=takeTop(side,23,6);
+ if(auditionVisible)l.audition=takeTop(side,28,5);
  l.status=takeBottom(side,42,5);
  if(editing){
   auto import=grid<2>(takeBottom(side,28,4),2);l.importLibrary=import[0];l.importSyx=import[1];

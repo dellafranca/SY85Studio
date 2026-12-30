@@ -3,6 +3,7 @@
 #include "HierarchyCard.h"
 #include "StudioCore/HierarchyView.h"
 #include "StudioCore/GraphDraft.h"
+#include "StudioCore/VoiceAudition.h"
 #include <functional>
 
 // Local snapshot and draft workspace. No Processor, MIDI or writable native patch state.
@@ -20,6 +21,8 @@ class HierarchyPanel final : public juce::Component {
  std::unique_ptr<juce::FileChooser> fileChooser;
  bool fileBusy=false,confirmDiscard=false;
  HierarchyAction edit{"Edit local draft"}, open{"Open draft"}, save{"Save draft"}, discard{"Discard draft"}, undo{"Undo"}, redo{"Redo"};
+ HierarchyAction audition{"Audition on SY85"};
+ bool auditionBusy=false;
  HierarchyAction assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"}, importLibrary{"Import bank"}, importSyx{"Import SYX"};
  juce::TextEditor searchAssets;
  juce::ComboBox targets;
@@ -279,6 +282,10 @@ class HierarchyPanel final : public juce::Component {
   selectedContext.setText(juce::String(contextText(view)),juce::dontSendNotification);
   selectedContext.setTooltip(juce::String(contextText(view)));
   inspector.setText(juce::String(view.selectedDetailsText(false)),false);
+  audition.setVisible(bool(onAudition)&&pick.focus==Focus::sound);
+  auto candidate=sy85::studio::voiceAuditionCandidate(view);
+  audition.setEnabled(!auditionBusy&&!candidate.empty()&&!fileBusy);
+  audition.setTooltip(candidate.empty()?"Normal Voice backup and matching preset waveform required. Import a local bank and assign a backed-up Sound.":"Temporary Voice edit-buffer audition; original verified and restored. Main editor must be in Voice mode.");
   refreshDraft();resized();repaint();
  }
  static void vertical(juce::Graphics& g,const juce::Component& a,const juce::Component& b){
@@ -290,10 +297,18 @@ class HierarchyPanel final : public juce::Component {
  }
 public:
  std::function<void(const Project&,bool)> onDraftChanged;
+ std::function<void(sy85::studio::Bytes)> onAudition;
+ void setAudition(std::function<void(sy85::studio::Bytes)> action){onAudition=std::move(action);refresh();}
+ void setAuditionBusy(bool busy){
+  auditionBusy=busy;audition.setButtonText(busy?"Audition in progress...":"Audition on SY85");
+  refresh();
+ }
  explicit HierarchyPanel(sy85::studio::Project project,sy85::studio::HierarchySelection selection={}):view(std::move(project),selection){
   for(auto* button:{&root,&instrument,&sound,&waveform,&sample}){
    button->setWantsKeyboardFocus(true);addAndMakeVisible(*button);
   }
+  style(audition);addChildComponent(audition);audition.setEmphasis(true);
+  audition.onClick=[this]{if(!auditionBusy&&!fileBusy&&onAudition){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
   root.onClick=[this]{focus(Focus::root);};instrument.onClick=[this]{focus(Focus::instrument);};
   sound.onClick=[this]{focus(Focus::sound);};waveform.onClick=[this]{focus(Focus::waveform);};sample.onClick=[this]{focus(Focus::sample);};
   for(auto* l:{&selectedHeading,&selectedTitle,&selectedContext,&assignHeading,&draftHeading}){labelStyle(*l,13.0f);addAndMakeVisible(*l);}
@@ -390,7 +405,7 @@ public:
   if(b.sample)connectSound(Tier::sample,waveform,sample);
  }
  void resized()override{
-  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible());
+  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible());
   auto place=[&](juce::Component& c,sy85::studio::presentation::Rect r){c.setBounds(bounds(r));};
   place(root,view.tracks()?layout.arrangement:layout.instrument);
   place(instrument,view.tracks()?layout.instrument:sy85::studio::presentation::Rect{});
@@ -399,7 +414,7 @@ public:
   place(sound,layout.sound);place(waveform,layout.waveform);place(sample,layout.sample);
   place(zones,layout.zones);
   place(selectedHeading,layout.selectedHeading);place(selectedTitle,layout.selectedTitle);
-  place(selectedContext,layout.context);place(inspector,layout.details);
+  place(selectedContext,layout.context);place(inspector,layout.details);place(audition,layout.audition);
   place(assignHeading,layout.assignHeading);place(searchAssets,layout.search);place(targets,layout.targets);
   place(assign,layout.assign);place(detach,layout.detach);place(enable,layout.enable);
   place(draftHeading,layout.draftHeading);place(edit,layout.edit);place(open,layout.open);
