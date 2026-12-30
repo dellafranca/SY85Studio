@@ -6,6 +6,8 @@ namespace sy85::studio::presentation {
 // way to distinguish a tier, selected position, missing source or on/off state.
 enum class Tier:size_t {arrangement,track,instrument,layer,sound,waveform,sample,count};
 inline constexpr size_t tierCount=size_t(Tier::count);
+// Sound, Waveform and Sample remain distinct focus targets, but share one visual lane.
+inline constexpr size_t laneCount=size_t(Tier::sound)+1;
 struct TierStyle {const char* name;uint32_t colour;};
 inline constexpr std::array<TierStyle,tierCount> styles{{
  {"Arrangement",0xffaab5ee},{"Tracks",0xff79c6d5},{"Instrument",0xffe9c18c},
@@ -43,7 +45,7 @@ template<size_t N> constexpr std::array<Rect,N> grid(Rect r,int columns,int gap=
 }
 struct WorkspaceLayout {
  Rect canvas,sidebar;
- std::array<Rect,tierCount> lanes,labels,contents;
+ std::array<Rect,laneCount> lanes,labels,contents;
  Rect arrangement,instrument,sound,waveform,sample,zones;
  std::array<Rect,16> tracks;
  std::array<Rect,4> layers;
@@ -51,7 +53,8 @@ struct WorkspaceLayout {
       edit,open,undo,redo,save,discard,importLibrary,importSyx,status;
 };
 // Geometry is shared with native JUCE bounds and portable regression tests.
-// Seven evenly spaced lanes; Voice/Performance omit both Multi-only tiers.
+// Five visual lanes; Voice/Performance omit both Multi-only tiers.
+// The Sound lane contains three selectable cards, with a zone picker when mapped.
 inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool editing,bool hasZones){
  WorkspaceLayout l;Rect available=inset({0,0,std::max(0,width),std::max(0,height)},2,2);
  const int sideWidth=std::min(std::max(0,available.w-164),std::clamp(available.w*33/100,272,400));
@@ -59,17 +62,28 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  const int first=arrangement?0:2,gap=7;
  auto rows=l.canvas;
  const int labelWidth=std::clamp(rows.w/6,96,118);
- for(int i=first;i<int(tierCount);++i){
-  auto band=takeTop(rows,(rows.h-gap*(int(tierCount)-i-1))/(int(tierCount)-i),gap);
+ const int contentWidth=std::max(0,rows.w-16-labelWidth-6);
+ const bool stackSound=contentWidth<350;
+ // Only the narrow multi-zone case needs extra room; all other lanes
+ // share remaining height equally. Keep the zone picker in its own space.
+ const int count=int(laneCount)-first;
+ const int soundMin=stackSound?(hasZones?124:96):(hasZones?102:68);
+ const int soundHeight=std::min(rows.h,std::max(soundMin,(rows.h-gap*(count-1))/count));
+ for(int i=first;i<int(laneCount);++i){
+  const int preceding=int(laneCount)-i-1;
+  const int h=preceding?(rows.h-soundHeight-gap*preceding)/preceding:rows.h;
+  auto band=takeTop(rows,h,gap);
   l.lanes[size_t(i)]=band;auto inside=inset(band,8,6);
   l.labels[size_t(i)]=takeLeft(inside,labelWidth,6);l.contents[size_t(i)]=inside;
  }
  auto content=[&](Tier t){return l.contents[size_t(t)];};
- l.arrangement=content(Tier::arrangement);l.instrument=content(Tier::instrument);l.sound=content(Tier::sound);
- l.waveform=content(Tier::waveform);l.sample=content(Tier::sample);
+ l.arrangement=content(Tier::arrangement);l.instrument=content(Tier::instrument);
+ auto soundGroup=content(Tier::sound);
+ if(hasZones)l.zones=takeBottom(soundGroup,25,4);
+ auto cards=grid<3>(soundGroup,stackSound?1:3,5);
+ l.sound=cards[0];l.waveform=cards[1];l.sample=cards[2];
  if(arrangement)l.tracks=grid<16>(content(Tier::track),content(Tier::track).w>=440?16:8,3);
  l.layers=grid<4>(content(Tier::layer),content(Tier::layer).w>=378?4:2);
- if(hasZones)l.zones=takeRight(l.sample,std::min(210,l.sample.w*42/100),6);
  // Inspector, contextual assignment and document commands occupy distinct,
  // non-overlapping groups. Full report remains a separate clipboard action.
  auto side=inset(l.sidebar,11,9);

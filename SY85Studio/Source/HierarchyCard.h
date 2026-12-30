@@ -5,14 +5,14 @@
 // Native keyboard-accessible TextButton with custom, non-condensed typography.
 // No global look-and-feel changes to the existing hardware editor.
 class HierarchyCard final:public juce::TextButton {
- juce::String title,detail;
+ juce::String title,detail,role;
  juce::Colour tint{0xffaab5ee};
  bool dormant=false,trackCompact=false,warning=false;
 public:
  void setCard(sy85::studio::presentation::Tier tier,juce::String name,juce::String secondary,
-              juce::String accessibleName,bool selected,bool enabled,bool off=false,bool isTrack=false,bool incomplete=false){
+              juce::String accessibleName,bool selected,bool enabled,bool off=false,bool isTrack=false,bool incomplete=false,juce::String partLabel={}){
   tint=juce::Colour(sy85::studio::presentation::style(tier).colour);
-  title=std::move(name);detail=std::move(secondary);dormant=off;trackCompact=isTrack;warning=incomplete;
+  title=std::move(name);detail=std::move(secondary);role=std::move(partLabel);dormant=off;trackCompact=isTrack;warning=incomplete;
   setButtonText(accessibleName);setTooltip(accessibleName);
   setToggleState(selected,juce::dontSendNotification);setEnabled(enabled);repaint();
  }
@@ -37,10 +37,30 @@ public:
    g.setColour(juce::Colour(0xffffcf83));g.setFont(juce::Font(juce::FontOptions(12.0f,juce::Font::bold)));
    g.drawText("!",badge,juce::Justification::centred,true);
   }
-  if(text.getHeight()>44){text.removeFromTop((text.getHeight()-44)/2);text.setHeight(44);}
+  if(role.isEmpty()&&text.getHeight()>44){text.removeFromTop((text.getHeight()-44)/2);text.setHeight(44);}
   const auto headingColour=clickable&&!dormant?juce::Colour(0xfff1f4f5):juce::Colour(0xffb2bec5);
   g.setColour(headingColour);
-  if(trackCompact){
+  if(role.isNotEmpty()){
+   // A labelled sub-card in the combined Sound lane. Preserve its
+   // identity even when the asset itself is missing.
+   if(text.getHeight()>=48){
+    if(text.getHeight()>58){text.removeFromTop((text.getHeight()-58)/2);text.setHeight(58);}
+    g.setColour(tint);g.setFont(juce::Font(juce::FontOptions(11.5f,juce::Font::bold)));
+    g.drawText(role,text.removeFromTop(15),juce::Justification::centredLeft,true);
+    g.setColour(headingColour);g.setFont(juce::Font(juce::FontOptions(14.0f,juce::Font::bold)));
+    g.drawText(title,text.removeFromTop(19),juce::Justification::centredLeft,true);
+    g.setColour(dormant?juce::Colour(0xffa8b3ba):tint);g.setFont(juce::Font(juce::FontOptions(11.5f)));
+    g.drawText(detail,text,juce::Justification::centredLeft,true);
+   }else if(text.getHeight()>=32){
+    g.setColour(tint);g.setFont(juce::Font(juce::FontOptions(11.5f,juce::Font::bold)));
+    g.drawText(role,text.removeFromTop(15),juce::Justification::centredLeft,true);
+    g.setColour(headingColour);g.setFont(juce::Font(juce::FontOptions(13.0f,juce::Font::bold)));
+    g.drawText(title,text,juce::Justification::centredLeft,true);
+   }else{
+    g.setFont(juce::Font(juce::FontOptions(12.0f,juce::Font::bold)));
+    g.drawText(role+": "+title+(detail.isNotEmpty()?" | "+detail:juce::String{}),text,juce::Justification::centredLeft,true);
+   }
+  }else if(trackCompact){
    if(tall){
     auto top=text.removeFromTop(text.getHeight()/2+2);
     g.setFont(juce::Font(juce::FontOptions(15.0f,juce::Font::bold)));

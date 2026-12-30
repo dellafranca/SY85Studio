@@ -27,10 +27,10 @@ int main(){
   assert(l.sidebar.w>=272);
   noOverlap(l.canvas,l.lanes);
   int first=multi?0:2;
-  for(int i=0;i<int(tierCount);++i){
+  for(int i=0;i<int(laneCount);++i){
    assert(l.lanes[i].empty()==(i<first));
    if(i<first)continue;
-   assert(std::abs(l.lanes[i].h-l.lanes[first].h)<=1);
+   if(i<int(laneCount)-1)assert(std::abs(l.lanes[i].h-l.lanes[first].h)<=1);
    assert(l.lanes[i].h>=55);
    assert(inside(l.lanes[i],l.labels[i])&&inside(l.lanes[i],l.contents[i]));
    assert(!intersects(l.labels[i],l.contents[i]));
@@ -40,8 +40,26 @@ int main(){
   if(multi)for(auto r:l.tracks)assert(!r.empty()&&r.w>=23&&r.h>=20);
   else for(auto r:l.tracks)assert(r.empty());
   for(auto r:l.layers)assert(r.w>=90&&r.h>=20);
+  static_assert(laneCount==5);
+  const auto group=l.contents[size_t(Tier::sound)];
+  noOverlap(group,std::array{l.sound,l.waveform,l.sample,l.zones});
+  for(auto r:{l.sound,l.waveform,l.sample})assert(r.w>=90&&r.h>=24);
   assert(l.zones.empty()!=zones);
-  assert(!intersects(l.sample,l.zones));
+  if(zones)assert(l.zones.h==25&&l.zones.bottom()==group.bottom());
+  if(group.w>=350){
+   assert(l.sound.y==l.waveform.y&&l.waveform.y==l.sample.y);
+   assert(l.sound.h==l.waveform.h&&l.waveform.h==l.sample.h);
+   assert(l.sound.right()<l.waveform.x&&l.waveform.right()<l.sample.x);
+   assert(l.sound.h>=54);
+  }else{
+   assert(l.sound.x==l.waveform.x&&l.waveform.x==l.sample.x);
+   assert(l.sound.bottom()<l.waveform.y&&l.waveform.bottom()<l.sample.y);
+  }
+  // Except when narrow cards or zone selector require the minimum,
+  // all bands have equal visual weight (within rounding).
+  auto natural=(l.canvas.h-7*(int(laneCount)-first-1))/(int(laneCount)-first);
+  const int minSound=group.w<350?(zones?124:96):(zones?102:68);
+  if(natural>=minSound)assert(std::abs(l.lanes.back().h-l.lanes[first].h)<=1);
   assert(l.details.h>=70&&l.details.w>=240);
   std::array controls{l.selectedHeading,l.selectedTitle,l.context,l.details,l.assignHeading,l.search,l.targets,l.assign,l.detach,l.enable,
    l.draftHeading,l.edit,l.open,l.undo,l.redo,l.save,l.discard,l.importLibrary,l.importSyx,l.status};
@@ -53,7 +71,7 @@ int main(){
    assert(!l.edit.empty()&&!l.open.empty()&&l.targets.empty()&&l.undo.empty());
   }
  }
- // Seven clearly distinct label hues, with at least 4.5:1 contrast
+ // Seven distinct colours for the five tiers and their sub-cards, with at least 4.5:1 contrast
  // against the dark lane base (worst-case slightly lighter background).
  std::set<uint32_t> colours;
  for(auto style:styles){assert(colours.insert(style.colour).second);assert((lum(style.colour)+.05)/(lum(0xff29323a)+.05)>=4.5);}
@@ -68,4 +86,18 @@ int main(){
  assert(v.selectLayer(0)&&focusTier(v)==Tier::sound);
  assert(v.selectedDetailsText(false).find("Asset #"+std::to_string(s))!=std::string::npos);
  assert(v.inspectorText().find("Missing backup (independent)")!=std::string::npos&&v.project()==p);
+ // Folding the presentation must not collapse graph identities or hide
+ // additional zones. Both zones remain separately navigable and reported.
+ Project mapped;
+ auto sample1=*mapped.graph.add("Low sample",Sample{"low.wav",44100,100});
+ auto sample2=*mapped.graph.add("High sample",Sample{"high.wav",44100,200});
+ auto wave=*mapped.graph.add("Split waveform",Waveform{{{sample1,0,63,36},{sample2,64,127,84}}});
+ auto snd=*mapped.graph.add("Split sound",Sound{wave});
+ Instrument split;split.layers[0]={snd,true};mapped.active=*mapped.graph.add("Split instrument",split);
+ HierarchyView m(mapped);
+ assert(m.selectLayer(0)&&m.focusedId()==snd&&focusTier(m)==Tier::sound);
+ m.focus(Focus::waveform);assert(m.focusedId()==wave&&focusTier(m)==Tier::waveform);
+ assert(m.selectZone(0)&&m.focusedId()==sample1&&focusTier(m)==Tier::sample);
+ assert(m.selectZone(1)&&m.focusedId()==sample2&&focusTier(m)==Tier::sample);
+ assert(contextText(m).find("64-127")!=std::string::npos&&m.project()==mapped);
 }

@@ -228,12 +228,16 @@ class HierarchyPanel final : public juce::Component {
   label.setJustificationType(juce::Justification::centredLeft);
   label.setBorderSize(juce::BorderSize<int>(0));
  }
- void assetCard(HierarchyCard& card,Tier tier,Id id,std::string fallback,bool selected,bool clickable){
+ void assetCard(HierarchyCard& card,Tier tier,Id id,std::string fallback,bool selected,bool clickable,bool grouped=false){
   using namespace sy85::studio::presentation;
-  auto detail=assetStatus(view,id,tier==Tier::sample?"No mapped sample zones":"Unavailable");
+  auto detail=assetStatus(view,id,tier==Tier::sample?"No mapped sample zones":tier==Tier::waveform?"No waveform data":"Unavailable");
+  if(tier==Tier::waveform&&id){
+   if(const auto* w=view.zones();w&&!w->zones.empty())
+    detail=std::to_string(w->zones.size())+(w->zones.size()==1?" sample zone":" sample zones")+" | "+detail;
+  }
   if(tier==Tier::arrangement&&id){auto name=view.name(id);if(auto bar=name.find(" | ");bar!=std::string::npos)detail=name.substr(0,bar)+" | "+detail;}
   card.setCard(tier,juce::String(shortName(view,id,std::move(fallback))),juce::String(detail),
-   juce::String(view.caption(id,"No asset at this position")),selected,clickable,!id);
+   juce::String(view.caption(id,"No asset at this position")),selected,clickable,!id,false,false,grouped?juce::String(sy85::studio::presentation::style(tier).name):juce::String{});
  }
  void focus(Focus f){view.focus(f);refresh();}
  void refresh(){
@@ -258,9 +262,9 @@ class HierarchyPanel final : public juce::Component {
    layers[i].setCard(Tier::layer,juce::String(heading),juce::String(detail),juce::String(view.layerText(i)+(incomplete?" | Incomplete dependencies":"")),inst&&pick.layer==i,inst!=nullptr,
     !inst||!inst->layers[i].enabled,false,incomplete);
   }
-  assetCard(sound,Tier::sound,b.sound,"Unassigned",pick.focus==Focus::sound,b.layer.has_value());
-  assetCard(waveform,Tier::waveform,b.waveform,"Unavailable",pick.focus==Focus::waveform,b.sound!=0);
-  assetCard(sample,Tier::sample,b.sample,"Unavailable",pick.focus==Focus::sample,b.zone.has_value());
+  assetCard(sound,Tier::sound,b.sound,"Unassigned",pick.focus==Focus::sound,b.layer.has_value(),true);
+  assetCard(waveform,Tier::waveform,b.waveform,"Unavailable",pick.focus==Focus::waveform,b.sound!=0,true);
+  assetCard(sample,Tier::sample,b.sample,"Unavailable",pick.focus==Focus::sample,b.zone.has_value(),true);
   zones.clear(juce::dontSendNotification);
   const auto* w=view.zones();const bool hasZones=w&&!w->zones.empty();
   if(w)for(int i=0;i<int(w->zones.size());++i)zones.addItem(juce::String(view.zoneText(i)),i+1);
@@ -348,8 +352,8 @@ public:
  }
  void paint(juce::Graphics& g)override{
   using namespace sy85::studio::presentation;
-  // Each lane has the same height, same left label column, and one hue.
-  for(size_t i=0;i<tierCount;++i){
+  // Five labelled visual tiers; Sound contains the waveform and sample cards.
+  for(size_t i=0;i<laneCount;++i){
    if(layout.lanes[i].empty())continue;
    const auto tier=Tier(i);auto r=bounds(layout.lanes[i]).toFloat();auto tint=tierColour(tier);
    g.setColour(juce::Colour(0xff1c242b).interpolatedWith(tint,.045f));g.fillRoundedRectangle(r,7.0f);
@@ -376,8 +380,14 @@ public:
   }
   if(b.layer&&s.layer>=0)connect(Tier::layer,view.tracks()?static_cast<const juce::Component&>(instrument):root,layers[s.layer]);
   if(b.sound&&s.layer>=0)connect(Tier::sound,layers[s.layer],sound);
-  if(b.waveform)connect(Tier::waveform,sound,waveform);
-  if(b.sample)connect(Tier::sample,waveform,sample);
+  auto connectSound=[&](Tier tier,const juce::Component& from,const juce::Component& to){
+   g.setColour(tierColour(tier).withAlpha(.78f));
+   if(from.getRight()<=to.getX()){
+    g.drawLine(float(from.getRight()),float(from.getBounds().getCentreY()),float(to.getX()),float(to.getBounds().getCentreY()),1.5f);
+   }else vertical(g,from,to);
+  };
+  if(b.waveform)connectSound(Tier::waveform,sound,waveform);
+  if(b.sample)connectSound(Tier::sample,waveform,sample);
  }
  void resized()override{
   layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible());
