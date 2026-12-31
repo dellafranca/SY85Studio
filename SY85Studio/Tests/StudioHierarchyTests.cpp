@@ -1,4 +1,5 @@
 #include "StudioCore/HierarchyView.h"
+#include "StudioCore/WorkspaceNavigation.h"
 #include "StudioCore/ProjectCodec.h"
 #include "StudioCore/LegacyProject.h"
 #include <cassert>
@@ -83,4 +84,34 @@ int main(int argc,char** argv){
  auto empty=HierarchyView(Project{});
  assert(empty.focusedId()==none&&!empty.tracks()&&!empty.layers()&&!empty.zones());
  assert(empty.inspectorText().find("No asset at this position")!=std::string::npos);
+ // Workspace roots are selectable without mutating the graph, host bytes,
+ // or a dependent Instrument. Root IDs may shift on a new snapshot.
+ auto local=project;
+ local.active=arrangement;
+ auto localRoots=workspaceRoots(local);
+ assert(localRoots.size()==1&&localRoots.front().id==arrangement);
+ assert(!selectWorkspaceRoot(local,multiLayer)&&local.active==arrangement);
+ auto localSound=*local.graph.add("Solo sound",single,{"SY85","v1 Voice instrument",{},false});
+ auto localPerf=*local.graph.add("Layered patch",inst,{"SY85","v1 Performance snapshot | not an addressed backup",{},false});
+ localRoots=workspaceRoots(local);
+ assert(localRoots.size()==3&&localRoots[0].type==WorkspaceRootType::arrangement);
+ assert(localRoots[1].id==localPerf&&localRoots[2].id==localSound);
+ auto originalGraph=local.graph;
+ auto originalBytes=local.originalV1;
+ assert(selectWorkspaceRoot(local,localSound));
+ auto picked=currentWorkspaceRoot(local);assert(picked&&picked->type==WorkspaceRootType::sound);
+ assert(local.graph==originalGraph&&local.originalV1==originalBytes);
+ auto selected=HierarchyView(local);assert(!selected.tracks()&&selected.branch().sound==sound);
+ assert(selectWorkspaceRoot(local,localPerf));
+ assert(HierarchyView(local).layers()->layers.size()==4);
+ assert(selectWorkspaceRoot(local,arrangement)&&HierarchyView(local).tracks());
+ Project next;
+ auto nextSound=*next.graph.add("Another sound",Sound{});Instrument nextSingle;nextSingle.layers[0]={nextSound,true};
+ next.active=*next.graph.add("New patch",nextSingle,{"SY85","v1 Voice instrument",{},false});
+ assert(next.active!=localSound&&refreshedWorkspaceRoot(next,picked)==next.active);
+ assert(sameWorkspaceRoot(*picked,*currentWorkspaceRoot(next)));
+ assert(refreshedWorkspaceRoot(Project{},picked)==none);
+ // Draft construction cannot change the original selected hardware state.
+ assert(imported->originalV1==voice.project().originalV1);
+
 }

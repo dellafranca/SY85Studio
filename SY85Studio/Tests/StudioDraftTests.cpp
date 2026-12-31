@@ -63,4 +63,23 @@ int main(){
  assert(count==24);
  count=0;while(d.canRedo()){assert(d.redo(gen()));++count;}
  assert(count==24);
+ // Root changes are navigation, not edits or hardware requests; undo/redo
+ // continues to affect the same graph while preserving current root.
+ Project many=p;
+ auto solo=*many.graph.add("Solo",i,{"SY85","v1 Voice instrument",{},false});
+ GraphDraft navigation(many);
+ assert(navigation.chooseRoot(solo,navigation.generation()));
+ assert(navigation.project().active==solo&&!navigation.canUndo());
+ assert(navigation.project().graph==many.graph);
+ const auto stale=navigation.generation();
+ assert(navigation.chooseRoot(p.active,stale));
+ assert(!navigation.chooseRoot(solo,stale));
+ assert(navigation.detachInstrument(0,navigation.generation()));
+ assert(navigation.chooseRoot(solo,navigation.generation()));
+ assert(navigation.canUndo()&&navigation.undo(navigation.generation()));
+ assert(navigation.project().active==solo&&navigation.project().graph.nodes()==many.graph.nodes());
+ assert(navigation.canRedo()&&navigation.redo(navigation.generation()));
+ assert(navigation.project().active==solo&&navigation.project().originalV1==many.originalV1);
+ assert(!navigation.chooseRoot(sound,navigation.generation()));
+
 }

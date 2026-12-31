@@ -4,9 +4,9 @@
 #include "StudioCore/ArrangementPlan.h"
 #include "HierarchyPanel.h"
 
-// Standalone and plug-in use the same editor-owned modeless snapshot window.
-// The window owns local graph snapshots and draft edits, never MIDI or native patch access.
-class DependencyWindow final : public juce::DocumentWindow {
+// Standalone and plug-in share the primary, embedded graph workspace.
+// This component owns local snapshots and drafts, never device mode or MIDI.
+class DependencyWorkspace final : public juce::Component {
 public:
  enum class View {hierarchy,tree,allocation};
 private:
@@ -34,6 +34,11 @@ private:
  };
  struct Panel final:juce::Component{
   juce::Label heading;
+  juce::ComboBox rootPicker;
+  HierarchyAction refreshSnapshot{"Refresh"}, editRoot{"Edit root"};
+  std::vector<sy85::studio::WorkspaceRoot> roots;
+  std::optional<sy85::studio::WorkspaceRoot> pinned, nativeRoot;
+  std::function<void()> onRefresh,onEditRoot;
   HierarchyAction copy{"Copy report"}, hierarchyTab{"Hierarchy"}, treeTab{"Dependency tree"}, allocationTab{"Allocation preview"};
   juce::TextEditor selection, allocationView;
   juce::TreeView tree;
@@ -41,10 +46,8 @@ private:
   juce::String report,allocationReport;
   HierarchyPanel hierarchy;
   View mode=View::hierarchy;
-  explicit Panel(const sy85::studio::DependencyRow& row,juce::String plan,sy85::studio::Project project,
-                 sy85::studio::HierarchySelection selected,View initial)
-   :allocationReport(std::move(plan)),hierarchy(std::move(project),selected){
-   heading.setText("LOCAL SNAPSHOT  |  Read-only. Archived patches are not verified hardware contents.",juce::dontSendNotification);
+  explicit Panel():hierarchy(sy85::studio::Project{}){
+   heading.setText("Local snapshot",juce::dontSendNotification);
    heading.setColour(juce::Label::textColourId,StudioLook::ink());
    heading.setJustificationType(juce::Justification::centredLeft);
    heading.setFont(juce::Font(juce::FontOptions(14.0f,juce::Font::bold)));
@@ -55,10 +58,7 @@ private:
    tree.setColour(juce::TreeView::linesColourId,StudioLook::muted());
    tree.setColour(juce::TreeView::selectedItemBackgroundColourId,StudioLook::selected());
    tree.setDefaultOpenness(false);
-   root=std::make_unique<Item>(row,selection,0);
-   tree.setRootItem(root.get());root->setOpen(true);
-   selection.setText("Select a row for source details. Repeated asset IDs indicate shared dependencies.",false);
-   report=juce::String(sy85::studio::dependencyTreeText(row));
+   selection.setText("Select a row for source details.",false);
    allocationView.setMultiLine(true,true);allocationView.setReadOnly(true);
    allocationView.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
    allocationView.setColour(juce::TextEditor::textColourId,StudioLook::ink());
@@ -70,27 +70,87 @@ private:
    hierarchyTab.onClick=[this]{show(View::hierarchy);};
    treeTab.onClick=[this]{show(View::tree);};
    allocationTab.onClick=[this]{show(View::allocation);};
+   rootPicker.setTextWhenNothingSelected("No local sound loaded");
+   rootPicker.setTooltip("Choose a local graph root. This never selects a hardware patch or changes native mode.");
+   rootPicker.onChange=[this]{
+    if(rootPicker.getSelectedId()==1){
+     if(!hierarchy.hasDraft()){pinned.reset();if(onRefresh)onRefresh();}
+     else updateRootPicker();
+     return;
+    }
+    const auto i=rootPicker.getSelectedId()-2;
+    if(i>=0&&size_t(i)<roots.size()){
+     const auto chosen=roots[size_t(i)];
+     if(hierarchy.chooseRoot(chosen.id)){if(!hierarchy.draftActive())pinned=chosen;}
+     else updateRootPicker();
+    }
+   };
+   refreshSnapshot.setTooltip("Refresh from local editor state; no MIDI request or mode change. Drafts are never replaced.");
+   refreshSnapshot.onClick=[this]{if(!hierarchy.hasDraft()&&onRefresh)onRefresh();};
+   editRoot.setEmphasis(true);
+   editRoot.setTooltip("Open the editor for this root's current hardware edit buffer, without changing modes.");
+   editRoot.onClick=[this]{
+    if(!hierarchy.hasDraft()&&matchesNativeRoot()&&onEditRoot)onEditRoot();
+   };
+   addAndMakeVisible(rootPicker);addAndMakeVisible(refreshSnapshot);addAndMakeVisible(editRoot);
    addAndMakeVisible(heading);addAndMakeVisible(copy);addAndMakeVisible(hierarchyTab);addAndMakeVisible(treeTab);
    addChildComponent(selection);addChildComponent(tree);addChildComponent(allocationView);addChildComponent(hierarchy);
    addChildComponent(allocationTab);allocationTab.setVisible(allocationReport.isNotEmpty());
-   hierarchy.onDraftChanged=[this](const sy85::studio::Project& p,bool draft){
-    heading.setText(draft?"OFFLINE DRAFT  |  Assignments are local. Audition uses the temporary Voice buffer.":"LOCAL SNAPSHOT  |  Read-only. Archived patches are not verified hardware contents.",juce::dontSendNotification);
-    heading.setColour(juce::Label::textColourId,draft?StudioLook::accent():StudioLook::ink());
-    if(auto row=sy85::studio::dependencyTree(p)){
-     tree.setRootItem(nullptr);root=std::make_unique<Item>(*row,selection,0);
-     tree.setRootItem(root.get());root->setOpen(true);
-     selection.setText("Select a row for source details. Repeated asset IDs indicate shared dependencies.",false);
-     report=juce::String(sy85::studio::dependencyTreeText(*row));
-     if(draft)report=report.replace("Local dependency snapshot","OFFLINE draft dependencies");
-    }
-    allocationReport.clear();
-    if(auto plan=sy85::studio::planArrangement(p,p.active))allocationReport=juce::String(sy85::studio::arrangementPlanText(*plan));
-    allocationView.setText(allocationReport,false);
-    allocationTab.setVisible(allocationReport.isNotEmpty());
-    show(mode);
-   };
-   show(initial);
-   setSize(960,620);
+   hierarchy.onDraftChanged=[this](const sy85::studio::Project& p,bool draft){updateReports(p,draft);};
+   updateReports(hierarchy.project(),false);
+   show(View::hierarchy);
+  }
+  bool matchesNativeRoot()const{
+   auto picked=sy85::studio::currentWorkspaceRoot(hierarchy.project());
+   return picked&&nativeRoot&&sy85::studio::sameWorkspaceRoot(*picked,*nativeRoot);
+  }
+  void updateRootPicker(){
+   roots=sy85::studio::workspaceRoots(hierarchy.project());
+   rootPicker.clear(juce::dontSendNotification);int selected=0;
+   if(!roots.empty()&&!hierarchy.draftActive()){rootPicker.addItem("Follow current hardware snapshot",1);rootPicker.addSeparator();}
+   for(size_t i=0;i<roots.size();++i){
+    const auto& r=roots[i];
+    rootPicker.addItem(juce::String(sy85::studio::workspaceRootLabel(r.type))+"  |  "+juce::String(r.name),int(i+2));
+    if(r.id==hierarchy.project().active)selected=int(i+2);
+   }
+   rootPicker.setSelectedId(selected,juce::dontSendNotification);
+   rootPicker.setEnabled(hierarchy.canChooseRoot()&&!roots.empty());
+   refreshSnapshot.setEnabled(!hierarchy.hasDraft());
+   const auto picked=sy85::studio::currentWorkspaceRoot(hierarchy.project());
+   editRoot.setButtonText(picked&&picked->type==sy85::studio::WorkspaceRootType::arrangement?"Open mixer":
+      picked&&picked->type==sy85::studio::WorkspaceRootType::sound?"Edit sound":"Edit instrument");
+   editRoot.setEnabled(!hierarchy.hasDraft()&&matchesNativeRoot()&&bool(onEditRoot));
+   editRoot.setTooltip(editRoot.isEnabled()?"Open the existing native editor for this root without changing hardware mode.":
+       "Only the current native edit-buffer root can be opened for hardware editing. Drafts remain local.");
+  }
+  void updateReports(const sy85::studio::Project& p,bool draft){
+   heading.setText(draft?"Offline draft — changes are local":p.active?"Local snapshot  |  Gold = selected path":"No snapshot — choose a patch or open a draft",juce::dontSendNotification);
+   heading.setColour(juce::Label::textColourId,draft?StudioLook::accent():StudioLook::ink());
+   updateRootPicker();
+   tree.setRootItem(nullptr);root.reset();
+   if(auto row=sy85::studio::dependencyTree(p)){
+    root=std::make_unique<Item>(*row,selection,0);
+    tree.setRootItem(root.get());root->setOpen(true);
+    selection.setText("Select a row for source details. Repeated asset IDs indicate shared dependencies.",false);
+    report=juce::String(sy85::studio::dependencyTreeText(*row));
+    if(draft)report=report.replace("Local dependency snapshot","OFFLINE draft dependencies");
+   }else{
+    report="No local graph root.";selection.setText(report,false);
+   }
+   allocationReport.clear();
+   if(auto plan=sy85::studio::planArrangement(p,p.active))allocationReport=juce::String(sy85::studio::arrangementPlanText(*plan));
+   allocationView.setText(allocationReport,false);
+   allocationTab.setVisible(allocationReport.isNotEmpty());
+   show(mode);
+  }
+  bool setSnapshot(sy85::studio::Project p){
+   if(hierarchy.hasDraft())return false;
+   const auto before=sy85::studio::currentWorkspaceRoot(hierarchy.project());
+   nativeRoot=sy85::studio::currentWorkspaceRoot(p);
+   p.active=sy85::studio::refreshedWorkspaceRoot(p,pinned);
+   const auto next=sy85::studio::currentWorkspaceRoot(p);
+   const auto selected=before&&next&&sy85::studio::sameWorkspaceRoot(*before,*next)?hierarchy.selection():sy85::studio::HierarchySelection{};
+   return hierarchy.setSnapshot(std::move(p),selected);
   }
   ~Panel()override{tree.setRootItem(nullptr);}
   void show(View next){
@@ -103,7 +163,11 @@ private:
   }
   void resized()override{
    auto r=getLocalBounds().reduced(12);
-   heading.setBounds(r.removeFromTop(32));
+   auto top=r.removeFromTop(34);
+   rootPicker.setBounds(top.removeFromLeft(std::min(365,top.getWidth()/2)).reduced(0,2));
+   refreshSnapshot.setBounds(top.removeFromRight(92).reduced(2));
+   editRoot.setBounds(top.removeFromRight(136).reduced(2));
+   heading.setBounds(top.reduced(8,0));
    auto bottom=r.removeFromBottom(36);copy.setBounds(bottom.removeFromRight(std::min(165,bottom.getWidth()/3)).reduced(2));
    const int count=allocationTab.isVisible()?3:2;
    hierarchyTab.setBounds(bottom.removeFromLeft(bottom.getWidth()/count).reduced(2));
@@ -115,29 +179,39 @@ private:
   }
  };
  Panel panel;
+ juce::Viewport viewport;
  bool previewBusy=false;
 public:
- explicit DependencyWindow(const sy85::studio::DependencyRow& root,juce::String plan,sy85::studio::Project project,
-                           sy85::studio::HierarchySelection selected={},View mode=View::hierarchy)
-  :juce::DocumentWindow("SY85 Studio | Asset workspace",StudioLook::bg(),closeButton,false),
-   panel(root,std::move(plan),std::move(project),selected,mode){
-  setContentNonOwned(&panel,true);setResizable(true,true);setResizeLimits(650,620,1600,1200);
+ DependencyWorkspace(){
+  viewport.setViewedComponent(&panel,false);
+  viewport.setScrollBarsShown(true,false);
+  addAndMakeVisible(viewport);
  }
- sy85::studio::HierarchySelection selection()const{return panel.hierarchy.selection();}
- sy85::studio::Kind rootKind()const{return panel.hierarchy.rootKind();}
- View currentView()const{return panel.mode;}
+ ~DependencyWorkspace()override{viewport.setViewedComponent(nullptr,false);}
+ void resized()override{
+  viewport.setBounds(getLocalBounds());
+  const int height=std::max(620,getHeight());
+  const int bar=height>getHeight()?viewport.getScrollBarThickness():0;
+  panel.setSize(std::max(1,getWidth()-bar),height);
+ }
+ bool setSnapshot(sy85::studio::Project p){return !previewBusy&&!panel.rootPicker.isPopupActive()&&panel.setSnapshot(std::move(p));}
+ void setRefresh(std::function<void()> action){panel.onRefresh=std::move(action);}
+ void setEditRoot(std::function<void()> action){panel.onEditRoot=std::move(action);panel.updateRootPicker();}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
+ bool draftHistory(bool redo){return panel.hierarchy.draftHistory(redo);}
  void setLibrary(const sy85::library::Collection& library){panel.hierarchy.setLibrary(library);}
  void setAudition(std::function<void(sy85::studio::Bytes)> action){panel.hierarchy.setAudition(std::move(action));}
  void auditioning(bool busy,juce::String message){
   const bool wasBusy=previewBusy;previewBusy=busy;
   panel.hierarchy.setAuditionBusy(busy);panel.hierarchy.setEnabled(!busy);
+  panel.rootPicker.setEnabled(!busy&&panel.hierarchy.canChooseRoot()&&!panel.roots.empty());
+  panel.refreshSnapshot.setEnabled(!busy&&!hasDraft());
+  panel.editRoot.setEnabled(!busy&&!hasDraft()&&panel.matchesNativeRoot()&&bool(panel.onEditRoot));
   panel.heading.setText(message,juce::dontSendNotification);
+  panel.heading.setTooltip(message);
   panel.heading.setColour(juce::Label::textColourId,StudioLook::accent());
-  // The editor remains blocked during the temporary edit-buffer transaction.
+  // The main editor and its browser cannot be used during a temporary write.
   if(busy&&!wasBusy)enterModalState(false,nullptr,false);
   else if(!busy&&wasBusy)exitModalState(0);
  }
- ~DependencyWindow()override{clearContentComponent();}
- void closeButtonPressed()override{if(!previewBusy)setVisible(false);}
 };

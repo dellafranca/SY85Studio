@@ -1,6 +1,7 @@
 #pragma once
 #include "ProjectCodec.h"
 #include "GraphLibrary.h"
+#include "WorkspaceNavigation.h"
 #include <deque>
 #include <string_view>
 
@@ -59,6 +60,9 @@ class GraphDraft {
   auto graph=Graph::restore(restored->graph.nodes(),highWater_);
   if(!graph)return fail("History graph invalid. No change made.");
   restored->graph=std::move(*graph);
+  // Undo/redo edits the graph, not the user's navigation. Keep the
+  // current root if it still exists; otherwise use the restored root.
+  selectWorkspaceRoot(*restored,current_.active);
   auto label=from.back().label;
   push(to,{std::move(*prior),label});from.pop_back();
   current_=std::move(*restored);++generation_;
@@ -69,6 +73,11 @@ public:
  const Project& project()const{return current_;}
  uint64_t generation()const{return generation_;}
  const std::string& message()const{return message_;}
+ bool chooseRoot(Id id,uint64_t expected){
+  if(!guard(expected))return false;
+  if(!selectWorkspaceRoot(current_,id))return fail("Choose an available graph root.");
+  ++generation_;message_="Graph root selected. Local draft only.";return true;
+ }
  bool canUndo()const{return !undo_.empty();}
  bool canRedo()const{return !redo_.empty();}
  bool undo(uint64_t expected){return replay(expected,undo_,redo_,"Undid");}

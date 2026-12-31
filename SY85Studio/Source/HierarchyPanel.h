@@ -2,6 +2,7 @@
 #include "StudioLook.h"
 #include "HierarchyCard.h"
 #include "StudioCore/HierarchyView.h"
+#include "StudioCore/WorkspaceNavigation.h"
 #include "StudioCore/GraphDraft.h"
 #include "StudioCore/VoiceAudition.h"
 #include <functional>
@@ -288,12 +289,28 @@ class HierarchyPanel final : public juce::Component {
   audition.setTooltip(candidate.empty()?"Normal Voice backup and matching preset waveform required. Import a local bank and assign a backed-up Sound.":"Temporary Voice edit-buffer audition; original verified and restored. Main editor must be in Voice mode.");
   refreshDraft();resized();repaint();
  }
- static void vertical(juce::Graphics& g,const juce::Component& a,const juce::Component& b){
-  const auto x=a.getBounds().getCentreX(),y=a.getBottom(),endX=b.getBounds().getCentreX(),endY=b.getY();
-  if(endY<=y)return;
-  const float centre=(float(y)+float(endY))*.5f;
-  juce::Path p;p.startNewSubPath(float(x),float(y));p.lineTo(float(x),centre);p.lineTo(float(endX),centre);p.lineTo(float(endX),float(endY));
-  g.strokePath(p,juce::PathStrokeType(1.5f));
+ static void wire(juce::Graphics& g,const sy85::studio::presentation::Connector& route,bool selected){
+  if(route.size()<2)return;
+  juce::Path p;p.startNewSubPath(float(route.front().x),float(route.front().y));
+  for(size_t j=1;j<route.size();++j)p.lineTo(float(route[j].x),float(route[j].y));
+  const auto colour=selected?juce::Colour(0xffffdda0):juce::Colour(0xff718695);
+  if(selected){
+   // A dark keyline makes the continuous golden route stand out over all branches.
+   g.setColour(juce::Colour(0xff121a20));g.strokePath(p,juce::PathStrokeType(6.0f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+  }
+  g.setColour(colour);
+  g.strokePath(p,juce::PathStrokeType(selected?3.0f:1.65f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+  if(selected){
+   const auto end=route.back(),previous=route[route.size()-2];
+   juce::Path tip;
+   tip.startNewSubPath(float(end.x),float(end.y));
+   if(previous.x==end.x){
+    tip.lineTo(float(end.x-4),float(end.y-7));tip.lineTo(float(end.x+4),float(end.y-7));
+   }else{
+    tip.lineTo(float(end.x-7),float(end.y-4));tip.lineTo(float(end.x-7),float(end.y+4));
+   }
+   tip.closeSubPath();g.fillPath(tip);
+  }
  }
 public:
  std::function<void(const Project&,bool)> onDraftChanged;
@@ -359,6 +376,30 @@ public:
   return sy85::studio::Kind::instrument;
  }
  bool hasDraft()const{return draft.has_value()||fileBusy;}
+ const Project& project()const{return view.project();}
+ bool draftActive()const{return draft.has_value();}
+ bool canChooseRoot()const{return !fileBusy&&!auditionBusy;}
+ bool setSnapshot(Project project,sy85::studio::HierarchySelection selected={}){
+  if(hasDraft()||auditionBusy)return false;
+  view=sy85::studio::HierarchyView(std::move(project),selected);
+  refresh();changed();return true;
+ }
+ bool chooseRoot(Id id){
+  if(!canChooseRoot())return false;
+  if(draft){
+   if(!draft->chooseRoot(id,draft->generation()))return false;
+   view=sy85::studio::HierarchyView(draft->project());
+   refresh();changed();return true;
+  }
+  auto project=view.project();
+  if(!sy85::studio::selectWorkspaceRoot(project,id))return false;
+  return setSnapshot(std::move(project));
+ }
+ bool draftHistory(bool redoAction){
+  if(!draft||fileBusy||auditionBusy)return false;
+  const bool success=redoAction?draft->redo(draft->generation()):draft->undo(draft->generation());
+  finishEdit(success);return true;
+ }
  void setLibrary(const sy85::library::Collection& library){if(!fileBusy){librarySnapshot=library;refresh();}}
  juce::String report()const{
   auto report=juce::String(view.inspectorText());
@@ -386,23 +427,28 @@ public:
   };
   separator(layout.assignHeading);separator(layout.draftHeading);
   const auto b=view.branch();const auto s=view.selection();
-  auto connect=[&](Tier tier,const juce::Component& from,const juce::Component& to){
-   g.setColour(tierColour(tier).withAlpha(.78f));vertical(g,from,to);
+  // First draw every containment branch in a neutral, readable tone.
+  // Then trace the selected branch with one consistent gold route.
+  auto link=[&](const juce::Component& from,Tier fromTier,const juce::Component& to,Tier toTier,bool selected){
+   const auto rect=[](const juce::Component& c){auto r=c.getBounds();return Rect{r.getX(),r.getY(),r.getWidth(),r.getHeight()};};
+   wire(g,downConnector(rect(from),rect(to),layout.lanes[size_t(fromTier)],
+      layout.lanes[size_t(toTier)],layout.contents[size_t(toTier)]),selected);
   };
-  if(view.tracks()&&s.track>=0){
-   connect(Tier::track,root,tracks[s.track]);
-   if(b.instrument)connect(Tier::instrument,tracks[s.track],instrument);
+  if(view.tracks()){
+   for(const auto& t:tracks)link(root,Tier::arrangement,t,Tier::track,false);
   }
-  if(b.layer&&s.layer>=0)connect(Tier::layer,view.tracks()?static_cast<const juce::Component&>(instrument):root,layers[s.layer]);
-  if(b.sound&&s.layer>=0)connect(Tier::sound,layers[s.layer],sound);
-  auto connectSound=[&](Tier tier,const juce::Component& from,const juce::Component& to){
-   g.setColour(tierColour(tier).withAlpha(.78f));
-   if(from.getRight()<=to.getX()){
-    g.drawLine(float(from.getRight()),float(from.getBounds().getCentreY()),float(to.getX()),float(to.getBounds().getCentreY()),1.5f);
-   }else vertical(g,from,to);
-  };
-  if(b.waveform)connectSound(Tier::waveform,sound,waveform);
-  if(b.sample)connectSound(Tier::sample,waveform,sample);
+  const auto& parent=view.tracks()?instrument:root;
+  if(view.layers()){
+   for(const auto& l:layers)link(parent,Tier::instrument,l,Tier::layer,false);
+  }
+  if(view.tracks()&&s.track>=0){
+   link(root,Tier::arrangement,tracks[s.track],Tier::track,true);
+   if(b.instrument)link(tracks[s.track],Tier::track,instrument,Tier::instrument,true);
+  }
+  if(b.layer&&s.layer>=0)link(parent,Tier::instrument,layers[s.layer],Tier::layer,true);
+  if(b.sound&&s.layer>=0)link(layers[s.layer],Tier::layer,sound,Tier::sound,true);
+  if(b.waveform)wire(g,soundConnector(layout.sound,layout.waveform),true);
+  if(b.sample)wire(g,soundConnector(layout.waveform,layout.sample),true);
  }
  void resized()override{
   layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible());

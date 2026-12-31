@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.6";
+static constexpr char studioDisplayVersion[]="2.0-dev.7";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -784,8 +784,8 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    menu.addItem(12,"Automatic Song selection (stopped SY85)",canProbeSongSetup(),automaticSongSelection);
   }
   if(showPerformance&&!showMulti)performancePanel.addPatchActions(menu);
-  menu.addItem(33,"Asset workspace (offline)",!libraryBusy());
-  menu.addSeparator();menu.addItem(30,"Undo (Ctrl+Z)",canHistory(false));menu.addItem(31,"Redo (Ctrl+Y)",canHistory(true));
+  menu.addItem(33,"Return to graph",!workspaceAudition.active());
+  menu.addSeparator();menu.addItem(30,"Undo hardware edit",canHistory(false));menu.addItem(31,"Redo hardware edit",canHistory(true));
   menu.addSeparator();menu.addItem(3,import.getButtonText(),!libraryBusy());menu.addItem(4,save.getButtonText(),save.isEnabled()&&!slotUnconfirmed);
   menu.addSeparator();
   const auto& layout=processor.workspace;
@@ -811,7 +811,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    }
    if(choice==27&&wasMulti){safe->startSongScan();return;}
    if(choice==32&&wasMulti){if(safe->canCopyPanReport())juce::SystemClipboard::copyTextToClipboard(safe->panReport);return;}
-   if(choice==33){if(!safe->libraryBusy())safe->openDependencyTree();return;}
+   if(choice==33){safe->openDependencyTree();return;}
    if(choice==30||choice==31){safe->applyHistory(choice==31);return;}
    if(choice==11&&wasMulti){safe->startSongSetupProbe();return;}
    if(choice==12&&wasMulti&&safe->canProbeSongSetup()){
@@ -1470,7 +1470,12 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
 
  std::unique_ptr<DeviceWindow> deviceWindow;
- std::unique_ptr<DependencyWindow> dependencyWindow;
+ std::unique_ptr<DependencyWorkspace> dependencyWindow;
+ juce::TextButton graphWorkspaceButton{"Graph"},hardwareEditorButton{"Hardware editor"};
+ bool showGraphWorkspace=true;
+ juce::MemoryBlock graphSnapshotBytes;
+ bool graphSnapshotValid=false;
+ uint64_t nextGraphRefresh=0;
  sy85::studio::VoiceAudition workspaceAudition;
  uint64_t workspaceAuditionEpoch=0;
  int workspaceAuditionChannel=1;
@@ -1520,7 +1525,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    dependencyWindow->auditioning(false,"Audition requires standalone SY85 Studio for this development build.");return;
   }
   if(showMulti||showPerformance){
-   dependencyWindow->auditioning(false,"Switch the main editor and SY85 to Voice mode, then reopen this draft.");return;
+   dependencyWindow->auditioning(false,"Choose Hardware editor > Sound parameters (Voice), then return to Graph.");return;
   }
   if(libraryBusy()||slotUnconfirmed||dirty||!processor.hardwareLive()||!hasInput()||!hasOutput()||
      processor.isNative()||!sy85::validPreview({hardwareBrowser.receiveChannel(),60,90})||processor.midiEpoch()!=seenMidiEpoch||processor.hasOutgoingMidi()||
@@ -1577,29 +1582,66 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   },[this]{return workspaceAuditionAuthority()&&playAudition(workspaceAuditionChannel,60,90);});
   if(!workspaceAudition.active())finishWorkspaceAudition();
  }
+ void refreshGraphSnapshot(bool force=false){
+  if(!dependencyWindow||dependencyWindow->hasDraft()||workspaceAudition.active())return;
+  if(!force&&(!showGraphWorkspace||showLibrary||showSamples||nowMs()<nextGraphRefresh))return;
+  nextGraphRefresh=nowMs()+1000;
+  // Only local host-state capture and graph import. No requests or mode changes.
+  juce::MemoryBlock state;processor.getStateInformation(state);
+  if(!force&&graphSnapshotValid&&state==graphSnapshotBytes)return;
+  auto project=sy85::studio::preserveLegacyProject({static_cast<const uint8_t*>(state.getData()),state.getSize()});
+  if(!project){append("Graph snapshot unavailable | Local state could not be decoded");return;}
+  if(dependencyWindow->setSnapshot(std::move(*project))){
+   graphSnapshotBytes=std::move(state);graphSnapshotValid=true;
+  }else if(force)graphSnapshotValid=false;
+ }
  void openDependencyTree(){
   if(workspaceAudition.active())return;
-  if(dependencyWindow&&dependencyWindow->hasDraft()){dependencyWindow->setLibrary(processor.library());dependencyWindow->setVisible(true);dependencyWindow->toFront(true);return;}
-  // Capture local state under the processor's existing snapshot lock; this
-  // never calls setStateInformation, sends MIDI or changes device authority.
-  juce::MemoryBlock state;processor.getStateInformation(state);
-  auto project=sy85::studio::preserveLegacyProject({static_cast<const uint8_t*>(state.getData()),state.getSize()});
-  auto tree=project?sy85::studio::dependencyTree(*project):std::nullopt;
-  if(!tree){append("No valid local patch snapshot for asset dependencies");return;}
-  juce::String allocationReport;
-  if(auto plan=sy85::studio::planArrangement(*project,project->active))
-   allocationReport=juce::String(sy85::studio::arrangementPlanText(*plan));
-  sy85::studio::HierarchySelection previous;
-  auto mode=DependencyWindow::View::hierarchy;
-  if(dependencyWindow&&dependencyWindow->rootKind()==project->graph.find(project->active)->kind()){
-   previous=dependencyWindow->selection();mode=dependencyWindow->currentView();
+  showLibrary=showSamples=false;
+  libraryButton.setToggleState(false,juce::dontSendNotification);
+  sampleTools.setToggleState(false,juce::dontSendNotification);
+  showGraphWorkspace=true;
+  if(dependencyWindow){
+   dependencyWindow->setLibrary(processor.library());
+   nextGraphRefresh=0;refreshGraphSnapshot(false);
   }
-  dependencyWindow=std::make_unique<DependencyWindow>(*tree,std::move(allocationReport),std::move(*project),previous,mode);
-  dependencyWindow->setLibrary(processor.library());
-  dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));});
-  dependencyWindow->setLookAndFeel(&getLookAndFeel());
-  dependencyWindow->addToDesktop();dependencyWindow->centreAroundComponent(this,960,660);
-  dependencyWindow->setVisible(true);dependencyWindow->toFront(true);
+  resizeForPanels();
+ }
+ void openCurrentGraphEditor(){
+  if(workspaceAudition.active()||!dependencyWindow||dependencyWindow->hasDraft())return;
+  juce::MemoryBlock state;processor.getStateInformation(state);
+  if(!graphSnapshotValid||state!=graphSnapshotBytes){
+   refreshGraphSnapshot(true);
+   append("Graph root changed | Select the editor again after refresh");return;
+  }
+  showGraphWorkspace=false;showLibrary=showSamples=false;
+  libraryButton.setToggleState(false,juce::dontSendNotification);
+  sampleTools.setToggleState(false,juce::dontSendNotification);
+  resizeForPanels();
+ }
+ void showHardwareEditors(){
+  if(workspaceAudition.active())return;
+  juce::PopupMenu menu;
+  menu.addSectionHeader("Hardware-specific editors");
+  menu.addItem(1,"Current hardware editor");
+  menu.addSeparator();
+  menu.addItem(2,"Sound parameters (Voice)",!libraryBusy(),!showMulti&&!showPerformance);
+  menu.addItem(3,"Instrument layers (Performance)",!libraryBusy(),showPerformance&&!showMulti);
+  menu.addItem(4,"Arrangement mixer (Song / Multi)",!libraryBusy(),showMulti);
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&hardwareEditorButton),
+   [safe=juce::Component::SafePointer<Editor>(this)](int choice){
+    if(!safe||choice<1||choice>4||safe->workspaceAudition.active())return;
+    if(choice!=1&&!safe->prepareModeSwitch())return;
+    safe->showGraphWorkspace=false;
+    safe->showSamples=safe->showLibrary=false;
+    safe->sampleTools.setToggleState(false,juce::dontSendNotification);
+    safe->libraryButton.setToggleState(false,juce::dontSendNotification);
+    // Existing device operations remain explicitly requested and gated.
+    if(choice==2&&safe->voiceEditorButton.onClick)safe->voiceEditorButton.onClick();
+    if(choice==3&&safe->performanceButton.onClick)safe->performanceButton.onClick();
+    if(choice==4&&safe->multiButton.onClick)safe->multiButton.onClick();
+    safe->resizeForPanels();
+   });
  }
 
  int infoStep=-1;
@@ -1736,6 +1778,10 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    #endif
   }
   if(!belongs||juce::Component::getCurrentlyModalComponent()!=nullptr)return false;
+  if(showGraphWorkspace&&!showLibrary&&!showSamples){
+   if(undo||redo){if(dependencyWindow)dependencyWindow->draftHistory(redo);return true;}
+   return false; // graph navigation never operates the hardware browser
+  }
   if(undo||redo)return applyHistory(redo);
   if(showLibrary||showSamples||showWaves||processor.isNative()||browserBusy()
      ||processor.hasOutgoingMidi()||processor.bridgeConnection().hasPendingUiCommands()||!hasInput()||!hasOutput())return false;
@@ -2496,6 +2542,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  void transmit(){processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();processor.stopAudition();cancelExit();voiceDeadline=0;dirty=false;processor.disarmAutomation(true);pullVoice(); if(!hasOutput()||voice.getSize()!=239)return; try{auto b=sy85::editVoice({static_cast<const uint8_t*>(voice.getData()),voice.getSize()},static_cast<const uint8_t*>(voice.getData())[211]);if(sendMidi(juce::MidiMessage(b.data(),(int)b.size()))){processor.markHardwareReady(hasOutput());scheduleExit(sy85::RemoteExitSequence::Trigger::voiceSent);append("TX voice edit buffer queued; selected value "+juce::String((int)cutoff.getValue()));}}catch(const std::exception& e){append(e.what());}}
  void timerCallback() override {
   if(workspaceAudition.active()){tickWorkspaceAudition();return;}
+  refreshGraphSnapshot();
   finishPanelTrace();
   updateStandaloneTitle();
   #if JUCE_WINDOWS
@@ -2983,8 +3030,22 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  midiSurface.reveal.onClick=[this]{if(!showLog&&diagnostics.onClick)diagnostics.onClick();};
  for(auto* c:std::initializer_list<juce::Component*>{&routing,&inputs,&outputs,&bridgeSettings,&refresh,&followSynth,&autoExit,&remoteExitButton,&exitDelay,&clear,&parameter,&cutoff,&log,&copyLog,&pauseLog,&rxLog,&txLog,&diagnosticTitle}){c->setTransform(juce::AffineTransform{});diagnosticBody.addAndMakeVisible(c);}
  diagnosticTitle.setText("MIDI DIAGNOSTICS",juce::dontSendNotification);diagnosticTitle.setFont(StudioLook::panelFont(17.0f,juce::Font::bold));diagnosticTitle.setColour(juce::Label::textColourId,StudioLook::ink());
- modeLabel.setText("EDIT MODE",juce::dontSendNotification);modeLabel.setFont(StudioLook::panelFont(11.5f,juce::Font::bold));modeLabel.setColour(juce::Label::textColourId,StudioLook::muted());addAndMakeVisible(modeLabel);
+ modeLabel.setText("WORKSPACE",juce::dontSendNotification);modeLabel.setFont(StudioLook::panelFont(11.5f,juce::Font::bold));modeLabel.setColour(juce::Label::textColourId,StudioLook::muted());addAndMakeVisible(modeLabel);
  patchStatus.setFont(StudioLook::panelFont(15.0f,juce::Font::bold));addAndMakeVisible(patchStatus);
+ graphWorkspaceButton.onClick=[this]{openDependencyTree();};
+ graphWorkspaceButton.setTooltip("Navigate the graph without changing the SY85 hardware mode.");
+ hardwareEditorButton.onClick=[this]{showHardwareEditors();};
+ hardwareEditorButton.setTooltip("Open existing hardware-specific editing tools, separately from the local graph.");
+ for(auto* b:{&graphWorkspaceButton,&hardwareEditorButton}){
+  b->getProperties().set("sy85PanelKey",true);b->getProperties().set("sy85KeyKind",1);
+  addAndMakeVisible(*b);
+ }
+ voiceEditorButton.setVisible(false);performanceButton.setVisible(false);multiButton.setVisible(false);
+ dependencyWindow=std::make_unique<DependencyWorkspace>();
+ dependencyWindow->setLibrary(processor.library());
+ dependencyWindow->setRefresh([this]{if(dependencyWindow){dependencyWindow->setLibrary(processor.library());refreshGraphSnapshot(true);}});
+ dependencyWindow->setEditRoot([this]{openCurrentGraphEditor();});
+ dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));});
  addAndMakeVisible(patchActions);patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Undo, redo, receive, send to edit buffer, import, save and panel resizing");
  for(auto* c:{&request,&send,&import,&save})c->setVisible(false);
  addChildComponent(leftDivider);addChildComponent(rightDivider);
@@ -2999,9 +3060,10 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  centreSurface.setOpaque(true);centreSurface.setBufferedToImage(true);
  centreSurface.draw=[this](juce::Graphics& g){paintCentre(g);};
  addAndMakeVisible(centreSurface);
- for(auto* c:std::initializer_list<juce::Component*>{&title,&versionLabel,&modeLabel,&voiceEditorButton,&performanceButton,&multiButton,&patchesButton,&libraryButton,&diagnostics,&patchActions,&sampleTools,&bridgeStatus,&patchStatus,&modeStatus,&auditionStop,&lcd,&editorViewport,&librarian,&samplePage}){
+ for(auto* c:std::initializer_list<juce::Component*>{&title,&versionLabel,&modeLabel,&graphWorkspaceButton,&hardwareEditorButton,&voiceEditorButton,&performanceButton,&multiButton,&patchesButton,&libraryButton,&diagnostics,&patchActions,&sampleTools,&bridgeStatus,&patchStatus,&modeStatus,&auditionStop,&lcd,&editorViewport,&librarian,&samplePage}){
   c->setTransform(juce::AffineTransform{});centreSurface.addChildComponent(c);
  }
+ centreSurface.addAndMakeVisible(*dependencyWindow);
  #if JUCE_WINDOWS
  browserWing.configure("PATCH BROWSER",look,[this]{showHardwareBrowser(false);});
  diagnosticWing.configure("MIDI DIAGNOSTICS",look,[this]{if(showLog&&diagnostics.onClick)diagnostics.onClick();});
@@ -3018,7 +3080,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   browserWing.addKeyListener(this);diagnosticWing.addKeyListener(this);
  }
  #endif
- viewportReady=true;updateRoutingControls();resizeForPanels();startTimerHz(10);}
+ viewportReady=true;updateRoutingControls();refreshGraphSnapshot(true);resizeForPanels();startTimerHz(10);}
  ~Editor() override{
   hardwareBrowser.removeNavigationListener(this);removeKeyListener(this);
   #if JUCE_WINDOWS
@@ -3172,7 +3234,13 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   auto identity=heading.removeFromLeft(headerIdentityWidth).reduced(2,0);title.setBounds(identity.removeFromTop(33));versionLabel.setBounds(identity.removeFromTop(12).withTrimmedLeft(2));
   const int slotWidth=headerButtonSlotWidth(heading.getWidth()+headerIdentityWidth,sampleTools.isVisible());
   auto mode=heading.removeFromLeft(3*slotWidth);modeLabel.setBounds(mode.removeFromTop(headerModeLabelHeight).reduced(2,0));
-  voiceEditorButton.setBounds(mode.removeFromLeft(slotWidth).reduced(2,1));performanceButton.setBounds(mode.removeFromLeft(slotWidth).reduced(2,1));multiButton.setBounds(mode.reduced(2,1));
+  const bool graphVisible=showGraphWorkspace&&!showLibrary&&!showSamples;
+  modeLabel.setText(graphVisible?"WORKSPACE":showLibrary?"LIBRARIAN":showSamples?"SAMPLE TOOLS":
+                    showMulti?"HARDWARE | SONG":showPerformance?"HARDWARE | PERFORMANCE":"HARDWARE | VOICE",juce::dontSendNotification);
+  graphWorkspaceButton.setBounds(mode.removeFromLeft(slotWidth).reduced(2,1));
+  hardwareEditorButton.setBounds(mode.reduced(2,1));
+  graphWorkspaceButton.setToggleState(graphVisible,juce::dontSendNotification);
+  hardwareEditorButton.setToggleState(!graphVisible&&!showLibrary&&!showSamples,juce::dontSendNotification);
   // All seven (or eight) top buttons have identical bounds. Centre
   // the browser pair after reserving the right-hand action group.
   const auto actionRow=[](juce::Rectangle<int> slot){return slot.withTrimmedTop(headerModeLabelHeight).reduced(2,1);};
@@ -3189,9 +3257,13 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   if(processor.isNative()){auditionStop.setBounds(row.removeFromRight(144).reduced(2));modeStatus.setBounds(row.removeFromRight(145).reduced(2,4));}
   patchStatus.setBounds(row.reduced(2));r.removeFromTop(spacing);
   if(!viewportReady){lcd.setBounds(r.removeFromTop(voiceHeight));return;}
-  const bool editing=!showLibrary&&!showSamples;
+  const bool editing=!graphVisible&&!showLibrary&&!showSamples;
   editorViewport.setVisible(editing);lcd.setVisible(editing);
   librarian.setVisible(showLibrary);samplePage.setVisible(showSamples);
+  if(dependencyWindow){
+   dependencyWindow->setVisible(graphVisible);
+   if(graphVisible){dependencyWindow->setBounds(r);return;}
+  }
   if(showLibrary){librarian.setBounds(r);return;}
   if(showSamples){
    samplePage.setBounds(r);

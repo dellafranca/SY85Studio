@@ -33,11 +33,12 @@ inline constexpr Rect takeLeft(Rect& r,int w,int gap=0){
 inline constexpr Rect takeRight(Rect& r,int w,int gap=0){
  w=std::min(std::max(0,w),r.w);Rect out{r.right()-w,r.y,w,r.h};r.w-=std::min(r.w,w+gap);return out;
 }
-template<size_t N> constexpr std::array<Rect,N> grid(Rect r,int columns,int gap=4){
+template<size_t N> constexpr std::array<Rect,N> grid(Rect r,int columns,int gap=4,int rowGap=-1){
+ if(rowGap<0)rowGap=gap;
  std::array<Rect,N> result{};
  const int rows=(int(N)+columns-1)/columns;
  for(int row=0;row<rows;++row){
-  auto line=takeTop(r,(r.h-gap*(rows-row-1))/(rows-row),gap);
+  auto line=takeTop(r,(r.h-rowGap*(rows-row-1))/(rows-row),rowGap);
   const int count=std::min(columns,int(N)-row*columns);
   for(int col=0;col<count;++col)result[size_t(row*columns+col)]=takeLeft(line,(line.w-gap*(count-col-1))/(count-col),gap);
  }
@@ -59,15 +60,16 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  WorkspaceLayout l;Rect available=inset({0,0,std::max(0,width),std::max(0,height)},2,2);
  const int sideWidth=std::min(std::max(0,available.w-164),std::clamp(available.w*33/100,272,400));
  l.sidebar=takeRight(available,sideWidth,12);l.canvas=available;
- const int first=arrangement?0:2,gap=7;
+ const int first=arrangement?0:2;
  auto rows=l.canvas;
+ const int gap=std::clamp(rows.h/27,12,23); // visible inter-tier wiring gutters
  const int labelWidth=std::clamp(rows.w/6,96,118);
  const int contentWidth=std::max(0,rows.w-16-labelWidth-6);
  const bool stackSound=contentWidth<350;
  // Only the narrow multi-zone case needs extra room; all other lanes
  // share remaining height equally. Keep the zone picker in its own space.
  const int count=int(laneCount)-first;
- const int soundMin=stackSound?(hasZones?124:96):(hasZones?102:68);
+ const int soundMin=stackSound?(hasZones?150:120):(hasZones?106:72);
  const int soundHeight=std::min(rows.h,std::max(soundMin,(rows.h-gap*(count-1))/count));
  for(int i=first;i<int(laneCount);++i){
   const int preceding=int(laneCount)-i-1;
@@ -80,10 +82,10 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  l.arrangement=content(Tier::arrangement);l.instrument=content(Tier::instrument);
  auto soundGroup=content(Tier::sound);
  if(hasZones)l.zones=takeBottom(soundGroup,25,4);
- auto cards=grid<3>(soundGroup,stackSound?1:3,5);
+ auto cards=grid<3>(soundGroup,stackSound?1:3,22,15);
  l.sound=cards[0];l.waveform=cards[1];l.sample=cards[2];
- if(arrangement)l.tracks=grid<16>(content(Tier::track),content(Tier::track).w>=440?16:8,3);
- l.layers=grid<4>(content(Tier::layer),content(Tier::layer).w>=378?4:2);
+ if(arrangement)l.tracks=grid<16>(content(Tier::track),content(Tier::track).w>=440?16:8,3,10);
+ l.layers=grid<4>(content(Tier::layer),content(Tier::layer).w>=378?4:2,4,10);
  // Inspector, contextual assignment and document commands occupy distinct,
  // non-overlapping groups. Full report remains a separate clipboard action.
  auto side=inset(l.sidebar,11,9);
@@ -106,6 +108,34 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
   l.draftHeading=takeBottom(side,18,8);
  }
  l.details=side;return l;
+}
+// Orthogonal graph routing in the visible gutters. The first/last points
+// touch the source and target card; intermediate points stay outside cards.
+struct Point {int x,y;bool operator==(const Point&)const=default;};
+using Connector=std::vector<Point>;
+inline Connector downConnector(Rect from,Rect to,Rect fromLane,Rect toLane,Rect toContent){
+ if(from.empty()||to.empty()||fromLane.empty()||toLane.empty()||to.y<=from.bottom())return {};
+ const int x=from.x+from.w/2,tx=to.x+to.w/2;
+ const int bus=(fromLane.bottom()+toLane.y)/2;
+ Connector p{{x,from.bottom()}};
+ // If the source shares a lane with a lower row, use the right-hand rail.
+ if(from.bottom()+8<fromLane.bottom()){
+  const int rail=fromLane.right()-4,turn=from.bottom()+5;
+  p.push_back({x,turn});p.push_back({rail,turn});p.push_back({rail,bus});
+ }else p.push_back({x,bus});
+ // For targets in a second row, approach through the left rail and row gap.
+ if(to.y>toContent.y+5){
+  const int rail=toContent.x-4,turn=to.y-5;
+  p.push_back({rail,bus});p.push_back({rail,turn});p.push_back({tx,turn});
+ }else p.push_back({tx,bus});
+ p.push_back({tx,to.y});
+ return p;
+}
+inline Connector soundConnector(Rect from,Rect to){
+ if(from.empty()||to.empty())return {};
+ if(from.right()<=to.x)return {{from.right(),from.y+from.h/2},{to.x,to.y+to.h/2}};
+ if(from.bottom()<=to.y)return {{from.x+from.w/2,from.bottom()},{to.x+to.w/2,to.y}};
+ return {};
 }
 inline std::string shortName(const HierarchyView& view,Id id,std::string fallback="Unassigned"){
  auto* n=view.node(id);if(!n)return fallback;
