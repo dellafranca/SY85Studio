@@ -199,6 +199,19 @@ public:
  void setEditRoot(std::function<void()> action){panel.onEditRoot=std::move(action);panel.updateRootPicker();}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
  bool draftHistory(bool redo){return panel.hierarchy.draftHistory(redo);}
+ bool soundInteracting()const{return panel.hierarchy.soundInteracting();}
+ void refreshSoundReadiness(){panel.hierarchy.refreshSoundReadiness();}
+ void soundNotice(juce::String message){panel.hierarchy.soundNotice(message);}
+ void setSoundEditor(
+  std::function<std::optional<sy85::studio::SoundEditTicket>(const sy85::studio::Bytes&)> binding,
+  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int,int)> edit,
+  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,bool)> history,
+  std::function<bool(bool)> historyAvailable){
+  panel.hierarchy.onSoundBinding=std::move(binding);
+  panel.hierarchy.onSoundEdit=std::move(edit);
+  panel.hierarchy.onSoundHistory=std::move(history);
+  panel.hierarchy.onSoundHistoryAvailable=std::move(historyAvailable);
+ }
  void setLibrary(const sy85::library::Collection& library){panel.hierarchy.setLibrary(library);}
  void setAudition(std::function<void(sy85::studio::Bytes)> action){panel.hierarchy.setAudition(std::move(action));}
  void auditioning(bool busy,juce::String message){

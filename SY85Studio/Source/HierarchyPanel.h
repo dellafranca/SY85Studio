@@ -1,6 +1,7 @@
 #pragma once
 #include "StudioLook.h"
 #include "HierarchyCard.h"
+#include "SoundInspector.h"
 #include "StudioCore/HierarchyView.h"
 #include "StudioCore/WorkspaceNavigation.h"
 #include "StudioCore/GraphDraft.h"
@@ -22,7 +23,10 @@ class HierarchyPanel final : public juce::Component {
  std::unique_ptr<juce::FileChooser> fileChooser;
  bool fileBusy=false,confirmDiscard=false;
  HierarchyAction edit{"Edit local draft"}, open{"Open draft"}, save{"Save draft"}, discard{"Discard draft"}, undo{"Undo"}, redo{"Redo"};
- HierarchyAction audition{"Audition on SY85"};
+ HierarchyAction audition{"Audition on SY85"}, soundParameters{"Parameters"};
+ SoundInspector soundInspector;
+ bool showSoundInspector=false;
+ std::optional<sy85::studio::SoundEditTicket> soundTicket;
  bool auditionBusy=false;
  HierarchyAction assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"}, importLibrary{"Import bank"}, importSyx{"Import SYX"};
  juce::TextEditor searchAssets;
@@ -243,7 +247,74 @@ class HierarchyPanel final : public juce::Component {
   card.setCard(tier,juce::String(shortName(view,id,std::move(fallback))),juce::String(detail),
    juce::String(view.caption(id,"No asset at this position")),selected,clickable,!id,false,false,grouped?juce::String(sy85::studio::presentation::style(tier).name):juce::String{});
  }
- void focus(Focus f){view.focus(f);refresh();}
+ void focus(Focus f){showSoundInspector=false;view.focus(f);refresh();}
+ void openSoundInspector(){
+  if(!view.branch().sound)return;
+  view.focus(Focus::sound);showSoundInspector=true;refresh();
+ }
+ void refreshSoundInspector(){
+  using namespace sy85::studio;
+  if(!showSoundInspector||view.selection().focus!=Focus::sound||!view.branch().sound){
+   soundTicket.reset();soundInspector.setVisible(false);return;
+  }
+  const auto b=view.branch();
+  SoundInspector::Context c;
+  c.name=juce::String(view.name(b.sound));c.draft=draft.has_value();
+  auto* raw=soundParameterSource(view.project().graph,b.sound);
+  if(raw)c.raw=*raw;
+  const bool busy=fileBusy||auditionBusy;
+  soundTicket.reset();
+  if(!draft&&!busy&&raw&&nativeSoundRoot(view)&&onSoundBinding)soundTicket=onSoundBinding(*raw);
+  c.live=soundTicket.has_value();
+  const bool shared=soundShared(view.project().graph,b.sound);
+  c.writable=raw&&!busy&&(c.live||(draft&&!shared));
+  c.canDraft=!draft&&!busy&&raw;
+  c.canCopy=draft&&shared&&b.layer.has_value()&&!busy&&view.project().graph.usedBy(b.instrument).size()<=1;
+  c.canAudition=!busy&&bool(onAudition)&&!voiceAuditionCandidate(view).empty();
+  c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(false));
+  c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(true));
+  c.canSave=draft&&!busy;
+  if(draft){
+   c.scope="LOCAL DRAFT";
+   c.detail=!raw?"No matching normal Voice data. Import and assign a backed-up Sound.":
+    shared?c.canCopy?"Shared Sound. Make an independent copy before editing.":"Shared Instrument. Make the track independent first.":
+    "Changes affect this local Sound. Audition separately on the SY85.";
+  }else if(c.live){
+   c.scope="LIVE VOICE EDIT BUFFER";
+   c.detail="Current verified Voice. Changes apply on release; no bank write.";
+  }else{
+   c.scope="LOCAL SNAPSHOT";
+   c.detail=raw?"Read-only Voice data. Start a draft to edit without switching hardware modes.":
+    "No matching normal Voice data. Import and assign a backed-up Sound.";
+  }
+  soundInspector.setContext(std::move(c));
+  soundInspector.setVisible(true);soundInspector.toFront(false);
+ }
+ void parameterEdited(const sy85::studio::Bytes& expected,int index,int value){
+  using namespace sy85::studio;
+  if(!showSoundInspector||fileBusy||auditionBusy||view.selection().focus!=Focus::sound)return;
+  const auto b=view.branch();auto* node=view.node(b.sound);
+  auto* raw=soundParameterSource(view.project().graph,b.sound);
+  if(!node||!raw||*raw!=expected){refresh();soundInspector.notice("Sound changed. Select the parameter again.");return;}
+  if(draft){
+   const bool ok=draft->editSoundParameter(b.sound,node->revision,index,value,draft->generation());
+   finishEdit(ok);soundInspector.notice(juce::String(draft->message()));
+  }else{
+   if(!soundTicket||!nativeSoundRoot(view)||!onSoundEdit){refresh();soundInspector.notice("Live Voice not verified. No edit sent.");return;}
+   auto ticket=*soundTicket;
+   if(!onSoundEdit(ticket,expected,index,value)){
+    refreshSoundInspector();soundInspector.notice("Voice changed or connection not ready. No further edit sent.");
+   }
+  }
+ }
+ bool soundHistory(bool redoAction){
+  if(fileBusy||auditionBusy)return false;
+  if(draft){finishEdit(redoAction?draft->redo(draft->generation()):draft->undo(draft->generation()));return true;}
+  auto* raw=sy85::studio::soundParameterSource(view.project().graph,view.branch().sound);
+  if(!showSoundInspector||!soundTicket||!raw||!sy85::studio::nativeSoundRoot(view)||!onSoundHistory)return false;
+  auto expected=*raw;auto ticket=*soundTicket;
+  return onSoundHistory(ticket,expected,redoAction);
+ }
  void refresh(){
   using namespace sy85::studio::presentation;
   const auto b=view.branch();const auto pick=view.selection();
@@ -276,6 +347,7 @@ class HierarchyPanel final : public juce::Component {
   zones.setTextWhenNothingSelected("Select sample zone");
   if(pick.zone>=0)zones.setSelectedId(pick.zone+1,juce::dontSendNotification);
   auto tier=focusTier(view);
+  for(auto* c:std::initializer_list<juce::Component*>{&selectedHeading,&selectedTitle,&selectedContext,&inspector,&draftHeading,&draftStatus})c->setVisible(true);
   selectedHeading.setText(juce::String(sy85::studio::presentation::style(tier).name)+" inspector",juce::dontSendNotification);
   selectedHeading.setColour(juce::Label::textColourId,tierColour(tier));
   selectedTitle.setText(juce::String(shortName(view,view.focusedId(),"No selected asset")),juce::dontSendNotification);
@@ -284,10 +356,18 @@ class HierarchyPanel final : public juce::Component {
   selectedContext.setTooltip(juce::String(contextText(view)));
   inspector.setText(juce::String(view.selectedDetailsText(false)),false);
   audition.setVisible(bool(onAudition)&&pick.focus==Focus::sound);
+  soundParameters.setVisible(pick.focus==Focus::sound&&b.sound!=0);
   auto candidate=sy85::studio::voiceAuditionCandidate(view);
   audition.setEnabled(!auditionBusy&&!candidate.empty()&&!fileBusy);
   audition.setTooltip(candidate.empty()?"Normal Voice backup and matching preset waveform required. Import a local bank and assign a backed-up Sound.":"Temporary Voice edit-buffer audition; original verified and restored. Main editor must be in Voice mode.");
-  refreshDraft();resized();repaint();
+  refreshDraft();
+  refreshSoundInspector();
+  if(soundInspector.isVisible()){
+   for(auto* c:std::initializer_list<juce::Component*>{&selectedHeading,&selectedTitle,&selectedContext,&inspector,&draftHeading,&draftStatus,
+    &audition,&soundParameters,&assignHeading,&searchAssets,&targets,&assign,&detach,&enable,&edit,&open,&save,&discard,&undo,&redo,&importLibrary,&importSyx})
+    c->setVisible(false);
+  }
+  resized();repaint();
  }
  static void wire(juce::Graphics& g,const sy85::studio::presentation::Connector& route,bool selected){
   if(route.size()<2)return;
@@ -315,6 +395,14 @@ class HierarchyPanel final : public juce::Component {
 public:
  std::function<void(const Project&,bool)> onDraftChanged;
  std::function<void(sy85::studio::Bytes)> onAudition;
+ std::function<std::optional<sy85::studio::SoundEditTicket>(const sy85::studio::Bytes&)> onSoundBinding;
+ std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int,int)> onSoundEdit;
+ std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,bool)> onSoundHistory;
+ std::function<bool(bool)> onSoundHistoryAvailable;
+ bool soundInteracting()const{return soundInspector.isVisible()&&soundInspector.interacting();}
+ void refreshSoundReadiness(){if(soundInspector.isVisible()&&!soundInteracting())refreshSoundInspector();}
+ void soundNotice(juce::String message){if(soundInspector.isVisible())soundInspector.notice(message);}
+
  void setAudition(std::function<void(sy85::studio::Bytes)> action){onAudition=std::move(action);refresh();}
  void setAuditionBusy(bool busy){
   auditionBusy=busy;audition.setButtonText(busy?"Audition in progress...":"Audition on SY85");
@@ -325,22 +413,32 @@ public:
    button->setWantsKeyboardFocus(true);addAndMakeVisible(*button);
   }
   style(audition);addChildComponent(audition);audition.setEmphasis(true);
+  style(soundParameters);addChildComponent(soundParameters);soundParameters.setEmphasis(true);
+  soundParameters.onClick=[this]{openSoundInspector();};
+  addChildComponent(soundInspector);
+  soundInspector.onBack=[this]{showSoundInspector=false;refresh();};
+  soundInspector.onDraft=[this]{if(!draft&&!fileBusy)startDraft(view.project());};
+  soundInspector.onCopy=[this]{if(draft&&!fileBusy&&layerChosen())editAction(1);};
+  soundInspector.onAudition=[this]{if(!auditionBusy&&!fileBusy&&onAudition){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
+  soundInspector.onSave=[this]{saveDraft();};
+  soundInspector.onHistory=[this](bool redoAction){soundHistory(redoAction);};
+  soundInspector.onParameter=[this](const auto& expected,int i,int value){parameterEdited(expected,i,value);};
   audition.onClick=[this]{if(!auditionBusy&&!fileBusy&&onAudition){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
   root.onClick=[this]{focus(Focus::root);};instrument.onClick=[this]{focus(Focus::instrument);};
-  sound.onClick=[this]{focus(Focus::sound);};waveform.onClick=[this]{focus(Focus::waveform);};sample.onClick=[this]{focus(Focus::sample);};
+  sound.onClick=[this]{openSoundInspector();};waveform.onClick=[this]{focus(Focus::waveform);};sample.onClick=[this]{focus(Focus::sample);};
   for(auto* l:{&selectedHeading,&selectedTitle,&selectedContext,&assignHeading,&draftHeading}){labelStyle(*l,13.0f);addAndMakeVisible(*l);}
   labelStyle(selectedHeading,14.0f,true);labelStyle(selectedTitle,18.0f,true);labelStyle(assignHeading,13.0f,true);labelStyle(draftHeading,13.0f,true);
   selectedContext.setColour(juce::Label::textColourId,StudioLook::muted());
   draftHeading.setText("Draft actions",juce::dontSendNotification);
   for(int i=0;i<int(tracks.size());++i){
    auto& t=tracks[i];t.setWantsKeyboardFocus(true);addAndMakeVisible(t);
-   t.onClick=[this,i]{if(view.selectTrack(i))refresh();};
+   t.onClick=[this,i]{if(view.selectTrack(i)){showSoundInspector=false;refresh();}};
   }
   for(int i=0;i<int(layers.size());++i){
    auto& l=layers[i];l.setWantsKeyboardFocus(true);addAndMakeVisible(l);
-   l.onClick=[this,i]{if(view.selectLayer(i))refresh();};
+   l.onClick=[this,i]{if(view.selectLayer(i)){showSoundInspector=false;refresh();}};
   }
-  zones.onChange=[this]{if(view.selectZone(zones.getSelectedId()-1))refresh();};
+  zones.onChange=[this]{if(view.selectZone(zones.getSelectedId()-1)){showSoundInspector=false;refresh();}};
   addAndMakeVisible(zones);
   inspector.setMultiLine(true,true);inspector.setReadOnly(true);inspector.setFont(juce::Font(juce::FontOptions(13.0f)));
   inspector.setColour(juce::TextEditor::backgroundColourId,StudioLook::bg());
@@ -386,6 +484,7 @@ public:
  }
  bool chooseRoot(Id id){
   if(!canChooseRoot())return false;
+  showSoundInspector=false;
   if(draft){
    if(!draft->chooseRoot(id,draft->generation()))return false;
    view=sy85::studio::HierarchyView(draft->project());
@@ -396,9 +495,7 @@ public:
   return setSnapshot(std::move(project));
  }
  bool draftHistory(bool redoAction){
-  if(!draft||fileBusy||auditionBusy)return false;
-  const bool success=redoAction?draft->redo(draft->generation()):draft->undo(draft->generation());
-  finishEdit(success);return true;
+  return draft.has_value()&&soundHistory(redoAction);
  }
  void setLibrary(const sy85::library::Collection& library){if(!fileBusy){librarySnapshot=library;refresh();}}
  juce::String report()const{
@@ -451,7 +548,7 @@ public:
   if(b.sample)wire(g,soundConnector(layout.waveform,layout.sample),true);
  }
  void resized()override{
-  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible());
+  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible()||soundParameters.isVisible()||(!soundInspector.isVisible()&&view.selection().focus==Focus::sound));
   auto place=[&](juce::Component& c,sy85::studio::presentation::Rect r){c.setBounds(bounds(r));};
   place(root,view.tracks()?layout.arrangement:layout.instrument);
   place(instrument,view.tracks()?layout.instrument:sy85::studio::presentation::Rect{});
@@ -460,7 +557,11 @@ public:
   place(sound,layout.sound);place(waveform,layout.waveform);place(sample,layout.sample);
   place(zones,layout.zones);
   place(selectedHeading,layout.selectedHeading);place(selectedTitle,layout.selectedTitle);
-  place(selectedContext,layout.context);place(inspector,layout.details);place(audition,layout.audition);
+  place(selectedContext,layout.context);place(inspector,layout.details);
+  auto actions=bounds(layout.audition);
+  if(soundParameters.isVisible())soundParameters.setBounds(actions.removeFromLeft(actions.getWidth()/2).reduced(1));
+  audition.setBounds(actions.reduced(1));
+  soundInspector.setBounds(bounds(layout.sidebar));
   place(assignHeading,layout.assignHeading);place(searchAssets,layout.search);place(targets,layout.targets);
   place(assign,layout.assign);place(detach,layout.detach);place(enable,layout.enable);
   place(draftHeading,layout.draftHeading);place(edit,layout.edit);place(open,layout.open);

@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.7";
+static constexpr char studioDisplayVersion[]="2.0-dev.8";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1270,8 +1270,14 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   }
   syncPanel();
  }
- void flushDirectEdit(){
-  if(dirty && !bridgeMode()) {dirty=false; if(selected>=0&&size_t(selected)<sy85::automationCount&&!sy85::isEffectType(sy85::parameters[selected])&&processor.hardwareLive() && !sdsActive() && !processor.isNative() && hasOutput() && voice.getSize()==239){auto b=sy85::parameterChange(sy85::parameters[selected],(int)cutoff.getValue());if(sendMidi(juce::MidiMessage(b.data(),(int)b.size())))append("TX voice parameter | "+juce::String::toHexString(b.data(),(int)b.size(),1).toUpperCase());}}
+ bool flushDirectEdit(){
+  if(!dirty||bridgeMode())return true;
+  dirty=false;
+  if(selected<0||size_t(selected)>=sy85::automationCount||sy85::isEffectType(sy85::parameters[selected])||
+     !processor.hardwareLive()||sdsActive()||processor.isNative()||!hasOutput()||voice.getSize()!=239)return false;
+  auto b=sy85::parameterChange(sy85::parameters[selected],(int)cutoff.getValue());
+  if(!sendMidi(juce::MidiMessage(b.data(),(int)b.size())))return false;
+  append("TX voice parameter | "+juce::String::toHexString(b.data(),(int)b.size(),1).toUpperCase());return true;
  }
  void updateEnvelopeControls(){
   const bool available=sy85::eg::forPage(page.getSelectedId()-1)!=sy85::eg::Kind::none;
@@ -1582,13 +1588,82 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   },[this]{return workspaceAuditionAuthority()&&playAudition(workspaceAuditionChannel,60,90);});
   if(!workspaceAudition.active())finishWorkspaceAudition();
  }
+ bool graphSoundReady(){
+  {juce::ScopedLock guard(lock);if(!received.isEmpty())return false;}
+  return showGraphWorkspace&&!showLibrary&&!showSamples&&voiceControlsReady()&&!libraryBusy()&&
+   !dirty&&!processor.isNative()&&processor.hardwareLive()&&hasInput()&&hasOutput()&&
+   seenMidiEpoch==processor.midiEpoch()&&!processor.hasOutgoingMidi()&&!processor.bridgeConnection().hasPendingUiCommands()&&
+   (!bridgeMode()||processor.isAutomationArmed());
+ }
+ std::optional<sy85::studio::SoundEditTicket> graphSoundBinding(const sy85::studio::Bytes& expected){
+  if(!graphSoundReady()||!sy85::validSessionVoice(expected)||expected[2]>=16)return {};
+  const auto epoch=processor.midiEpoch();
+  std::optional<sy85::studio::SoundEditTicket> result;
+  processor.withPatchAuthority(epoch,false,[&]{
+   if(!graphSoundReady())return;
+   juce::MemoryBlock raw;uint64_t generation=0;processor.readVoice(raw,&generation);
+   if(raw.getSize()==expected.size()&&std::equal(expected.begin(),expected.end(),static_cast<const uint8_t*>(raw.getData())))
+    result=sy85::studio::SoundEditTicket{epoch,generation};
+  });
+  return result;
+ }
+ void collectGraphSoundInput(){
+  // An already received selection/readback must be processed by the usual
+  // timer before the graph can edit. Do not issue any requests here.
+  if(processor.managedMidi()){
+   juce::MidiBuffer incoming;processor.drainSysEx(incoming);
+   for(const auto meta:incoming)handleIncomingMidiMessage(nullptr,meta.getMessage());
+  }else if(bridgeMode()){
+   juce::Array<juce::MidiMessage> incoming;processor.drainBridgeUi(incoming);
+   for(const auto& message:incoming)handleIncomingMidiMessage(nullptr,message);
+  }
+ }
+ bool graphSoundEdit(sy85::studio::SoundEditTicket ticket,const sy85::studio::Bytes& expected,int index,int value){
+  auto candidate=sy85::studio::soundParameterEdit(expected,index,value);
+  if(!candidate||*candidate==expected)return false;
+  collectGraphSoundInput();
+  bool applied=false,deliveryRejected=false;
+  processor.withPatchAuthority(ticket.epoch,false,[&]{
+   auto current=graphSoundBinding(expected);
+   if(!sy85::studio::soundEditTicketMatches(current,ticket))return;
+   // Exactly the same host parameter, gesture, history and MIDI route as
+   // the native editor. No program selection, mode switch or bulk patch.
+   selected=index;parameter.setSelectedId(index+1,juce::dontSendNotification);
+   const auto& field=sy85::parameters[index];
+   {juce::ScopedValueSetter<bool> guard(syncingUi,true);
+    cutoff.setRange(field.minimum,field.maximum,1);cutoff.setValue(value,juce::dontSendNotification);}
+   commit();
+   applied=historySnapshot()==*candidate;
+   if(!applied){dirty=false;processor.disarmAutomation(true);slotUnconfirmed=true;return;}
+   if(!bridgeMode()){
+    dirty=true;
+    if(!flushDirectEdit()){deliveryRejected=true;processor.disarmAutomation(true);slotUnconfirmed=true;}
+   }
+  });
+  refreshGraphSnapshot(true);
+  if(dependencyWindow){
+   if(deliveryRejected)dependencyWindow->soundNotice("Local value changed; MIDI delivery rejected. Receive Voice before further edits.");
+   else if(applied)dependencyWindow->soundNotice(bridgeMode()?"Parameter changed via existing automation route.":"Parameter change accepted by MIDI route.");
+   else dependencyWindow->soundNotice("Current Voice changed or is not verified. No further edit sent.");
+  }
+  return applied;
+ }
+ bool graphSoundHistory(sy85::studio::SoundEditTicket ticket,const sy85::studio::Bytes& expected,bool redo){
+  collectGraphSoundInput();
+  bool applied=false;
+  processor.withPatchAuthority(ticket.epoch,false,[&]{
+   auto current=graphSoundBinding(expected);
+   if(sy85::studio::soundEditTicketMatches(current,ticket))applied=applyHistory(redo);
+  });
+  refreshGraphSnapshot(true);return applied;
+ }
  void refreshGraphSnapshot(bool force=false){
   if(!dependencyWindow||dependencyWindow->hasDraft()||workspaceAudition.active())return;
-  if(!force&&(!showGraphWorkspace||showLibrary||showSamples||nowMs()<nextGraphRefresh))return;
+  if(!force&&(!showGraphWorkspace||showLibrary||showSamples||dependencyWindow->soundInteracting()||nowMs()<nextGraphRefresh))return;
   nextGraphRefresh=nowMs()+1000;
   // Only local host-state capture and graph import. No requests or mode changes.
   juce::MemoryBlock state;processor.getStateInformation(state);
-  if(!force&&graphSnapshotValid&&state==graphSnapshotBytes)return;
+  if(!force&&graphSnapshotValid&&state==graphSnapshotBytes){dependencyWindow->refreshSoundReadiness();return;}
   auto project=sy85::studio::preserveLegacyProject({static_cast<const uint8_t*>(state.getData()),state.getSize()});
   if(!project){append("Graph snapshot unavailable | Local state could not be decoded");return;}
   if(dependencyWindow->setSnapshot(std::move(*project))){
@@ -3045,6 +3120,11 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  dependencyWindow->setLibrary(processor.library());
  dependencyWindow->setRefresh([this]{if(dependencyWindow){dependencyWindow->setLibrary(processor.library());refreshGraphSnapshot(true);}});
  dependencyWindow->setEditRoot([this]{openCurrentGraphEditor();});
+ dependencyWindow->setSoundEditor(
+  [this](const auto& raw){return graphSoundBinding(raw);},
+  [this](auto ticket,const auto& raw,int index,int value){return graphSoundEdit(ticket,raw,index,value);},
+  [this](auto ticket,const auto& raw,bool redo){return graphSoundHistory(ticket,raw,redo);},
+  [this](bool redo){return canHistory(redo);});
  dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));});
  addAndMakeVisible(patchActions);patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Undo, redo, receive, send to edit buffer, import, save and panel resizing");
  for(auto* c:{&request,&send,&import,&save})c->setVisible(false);

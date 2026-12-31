@@ -2,6 +2,7 @@
 #include "ProjectCodec.h"
 #include "GraphLibrary.h"
 #include "WorkspaceNavigation.h"
+#include "SoundParameters.h"
 #include <deque>
 #include <string_view>
 
@@ -143,6 +144,30 @@ private:
   });
  }
 public:
+ // A parameter edit is a regular draft transaction, with exact revision
+ // and generation guards and no native bank/mode authority.
+ bool editSoundParameter(Id id,uint64_t revision,int index,int value,uint64_t expected){
+  return change(expected,"Edited "+std::string(soundParameterAllowed(index)?sy85::parameters[index].name:"Sound parameter"),[&](Graph& g){
+   const auto* node=g.find(id);
+   if(!node||node->revision!=revision||!g.closure(current_.active).contains(id))return fail("Sound selection changed.");
+   if(soundShared(g,id))return fail("Sound or parent Instrument is shared. Make the reference independent first.");
+   auto* raw=soundParameterSource(g,id);
+   if(!raw)return fail("No matching normal Voice backup for this Sound.");
+   auto next=soundParameterEdit(*raw,index,value);
+   if(!next)return fail("Parameter unsupported or out of range.");
+   if(*next==*raw)return fail("No change.");
+   auto origin=node->origin;
+   origin.native=std::move(*next);
+   // The originalV1 bytes and archived bank remain untouched. A modified
+   // node is no longer an unchanged candidate for arrangement allocation.
+   constexpr std::string_view suffix=" | Local parameter edit";
+   if(!origin.locator.ends_with(suffix)){
+    origin.locator.resize(std::min(origin.locator.size(),maxText-suffix.size()));
+    origin.locator+=suffix;
+   }
+   return g.replace(id,revision,node->name,node->asset,std::move(origin))||fail("Could not update Sound.");
+  });
+ }
  bool assignLayer(Id id,size_t index,Id target,uint64_t expected){
   return layer(id,index,expected,"Assigned Sound",[&](Graph& g,Layer& l){
    if(target&&!g.get<Sound>(target))return fail("Choose an existing Sound.");

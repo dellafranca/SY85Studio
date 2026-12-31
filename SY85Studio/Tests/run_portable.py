@@ -25,6 +25,7 @@ tests.append(("studio_draft","StudioDraftTests.cpp",[]))
 tests.append(("studio_library_import","StudioLibraryImportTests.cpp",[fixture]))
 tests.append(("studio_hierarchy_layout","StudioHierarchyLayoutTests.cpp",[]))
 tests.append(("studio_voice_audition","StudioVoiceAuditionTests.cpp",[fixture]))
+tests.append(("studio_sound_parameters","StudioSoundParameterTests.cpp",[fixture]))
 tests=[(name,"Tests/"+src,args) for name,src,args in tests]
 tests += [(name,"Wave/test_"+name+".cpp",[]) for name in
  "wave1 pcm envelope filter sds sds_receive sds_session midi_framer sds_transport wav audition panic sds_encode".split()]

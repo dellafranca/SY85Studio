@@ -1,0 +1,142 @@
+#pragma once
+#include "HierarchyCard.h"
+#include "StudioCore/SoundParameters.h"
+#include <functional>
+
+// Contextual editor within the graph's inspector column. The component has
+// no MIDI/Processor access; its owner supplies guarded edit callbacks.
+class SoundInspector final : public juce::Component {
+public:
+ struct Context {
+  juce::String name,scope,detail;
+  sy85::studio::Bytes raw;
+  bool writable=false,draft=false,canDraft=false,canCopy=false,canAudition=false,canUndo=false,canRedo=false,canSave=false;
+  bool live=false;
+ };
+private:
+ Context context;
+ juce::Label title,scope,detail;
+ HierarchyAction back{"Details"}, makeDraft{"Edit local draft"}, independent{"Independent copy"},
+  audition{"Audition on SY85"}, undo{"Undo"}, redo{"Redo"}, save{"Save draft"};
+ juce::ComboBox page;
+ std::array<juce::Label,8> labels;
+ std::array<juce::Slider,8> sliders;
+ std::array<int,8> indices{};
+ bool updating=false,dragging=false;
+ static void label(juce::Label& l,float size,bool bold=false){
+  l.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
+  l.setColour(juce::Label::textColourId,StudioLook::ink());
+  l.setBorderSize(juce::BorderSize<int>(0));
+  l.setJustificationType(juce::Justification::centredLeft);
+ }
+ void refreshPage(){
+  juce::ScopedValueSetter<bool> guard(updating,true);
+  const auto chosen=std::clamp(page.getSelectedId()-1,0,int(std::size(sy85::studio::soundPages))-1);
+  const auto& numbers=sy85::studio::soundPages[chosen].numbers;
+  for(size_t j=0;j<indices.size();++j){
+   const auto i=sy85::studio::soundParameterIndex(numbers[j]);
+   indices[j]=i;auto& slider=sliders[j];auto& l=labels[j];
+   const bool available=context.raw.size()==239;
+   l.setVisible(i>=0&&available);slider.setVisible(i>=0&&available);
+   if(i<0||!available)continue;
+   const auto& parameter=sy85::parameters[i];
+   const int raw=context.raw[size_t(parameter.offset)];
+   const bool mapped=available&&raw>=parameter.minimum&&raw<=parameter.maximum;
+   l.setText(juce::String(parameter.name),juce::dontSendNotification);
+   l.setTooltip(juce::String(parameter.name));
+   slider.setRange(parameter.minimum,parameter.maximum,1);
+   slider.setValue(std::clamp(raw,parameter.minimum,parameter.maximum),juce::dontSendNotification);
+   slider.setEnabled(context.writable&&mapped);
+   slider.setTooltip(!available?"No normal Voice data available":!mapped?
+       "Preserved raw value "+juce::String(raw)+" is outside this parameter's supported range":
+       context.writable?juce::String(parameter.name)+" — change is committed when released":"Read-only source; start a local draft to edit");
+   if(available&&!mapped)l.setText(juce::String(parameter.name)+" ["+juce::String(raw)+"]",juce::dontSendNotification);
+  }
+  resized();
+ }
+public:
+ std::function<void()> onBack,onDraft,onCopy,onAudition,onSave;
+ std::function<void(bool)> onHistory;
+ std::function<void(const sy85::studio::Bytes&,int,int)> onParameter;
+ SoundInspector(){
+  label(title,20.f,true);label(scope,14.f,true);label(detail,13.f);
+  detail.setJustificationType(juce::Justification::topLeft);
+  for(auto* l:{&title,&scope,&detail})addAndMakeVisible(*l);
+  for(auto* b:{&back,&makeDraft,&independent,&audition,&undo,&redo,&save}){
+   b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);
+  }
+  makeDraft.setEmphasis(true);audition.setEmphasis(true);save.setEmphasis(true);
+  back.onClick=[this]{if(onBack)onBack();};makeDraft.onClick=[this]{if(onDraft)onDraft();};
+  independent.onClick=[this]{if(onCopy)onCopy();};audition.onClick=[this]{if(onAudition)onAudition();};
+  save.onClick=[this]{if(onSave)onSave();};
+  undo.onClick=[this]{if(onHistory)onHistory(false);};redo.onClick=[this]{if(onHistory)onHistory(true);};
+  for(size_t i=0;i<std::size(sy85::studio::soundPages);++i)page.addItem(sy85::studio::soundPages[i].name,int(i+1));
+  page.setSelectedId(1,juce::dontSendNotification);
+  page.onChange=[this]{refreshPage();};addAndMakeVisible(page);
+  for(size_t j=0;j<sliders.size();++j){
+   auto& slider=sliders[j];label(labels[j],13.f);
+   addAndMakeVisible(labels[j]);addAndMakeVisible(slider);
+   slider.setSliderStyle(juce::Slider::LinearHorizontal);
+   slider.setTextBoxStyle(juce::Slider::TextBoxRight,false,56,24);
+   slider.setScrollWheelEnabled(false);
+   slider.setChangeNotificationOnlyOnRelease(true);
+   slider.onDragStart=[this]{dragging=true;};
+   slider.onDragEnd=[this]{dragging=false;};
+   slider.onValueChange=[this,j]{
+    const int index=indices[j];
+    if(updating||!context.writable||index<0||!onParameter)return;
+    // Copy the source before invoking the owner: a successful commit can
+    // synchronously refresh the inspector and replace its Context.
+    auto expected=context.raw;
+    const int value=int(sliders[j].getValue());
+    onParameter(expected,index,value);
+   };
+  }
+  setContext({});
+ }
+ bool interacting()const{
+  auto* focused=juce::Component::getCurrentlyFocusedComponent();
+  return dragging||page.isPopupActive()||(focused&&isParentOf(focused)&&dynamic_cast<juce::TextEditor*>(focused));
+ }
+ void setContext(Context c){
+  context=std::move(c);
+  title.setText(context.name,juce::dontSendNotification);title.setTooltip(context.name);
+  scope.setText(context.scope,juce::dontSendNotification);
+  scope.setColour(juce::Label::textColourId,context.live?StudioLook::ready():context.draft?StudioLook::accent():StudioLook::muted());
+  detail.setText(context.detail,juce::dontSendNotification);detail.setTooltip(context.detail);
+  makeDraft.setVisible(!context.draft);makeDraft.setEnabled(context.canDraft);
+  independent.setVisible(context.draft&&context.canCopy);independent.setEnabled(context.canCopy);
+  save.setVisible(context.draft);save.setEnabled(context.canSave);
+  undo.setVisible(context.draft||context.live);redo.setVisible(context.draft||context.live);
+  undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
+  audition.setEnabled(context.canAudition);
+  page.setEnabled(context.raw.size()==239);refreshPage();
+ }
+ void notice(juce::String message){detail.setText(message,juce::dontSendNotification);detail.setTooltip(message);}
+ void paint(juce::Graphics& g)override{
+  auto r=getLocalBounds().toFloat();
+  g.setColour(juce::Colour(0xff20282f));g.fillRoundedRectangle(r,8.f);
+  g.setColour(juce::Colour(0xffc5a9e9).withAlpha(.65f));g.drawRoundedRectangle(r.reduced(.6f),8.f,1.f);
+ }
+ void resized()override{
+  auto r=getLocalBounds().reduced(12,10);
+  auto top=r.removeFromTop(30);back.setBounds(top.removeFromRight(80).reduced(2));title.setBounds(top.reduced(0,2));
+  scope.setBounds(r.removeFromTop(22));detail.setBounds(r.removeFromTop(46));r.removeFromTop(4);
+  page.setBounds(r.removeFromTop(30));r.removeFromTop(6);
+  auto bottom=r.removeFromBottom(34);
+  audition.setBounds(bottom.removeFromLeft(bottom.getWidth()/2).reduced(2));
+  if(context.draft)save.setBounds(bottom.reduced(2));else makeDraft.setBounds(bottom.reduced(2));
+  auto history=r.removeFromBottom(29);
+  if(independent.isVisible())independent.setBounds(history.removeFromLeft(history.getWidth()/2).reduced(2));
+  undo.setBounds(history.removeFromLeft(history.getWidth()/2).reduced(2));redo.setBounds(history.reduced(2));
+  r.removeFromBottom(5);
+  const int count=int(std::count_if(indices.begin(),indices.end(),[](int i){return i>=0;}));
+  const int rowHeight=count?std::clamp(r.getHeight()/count,26,38):26;
+  for(size_t j=0;j<sliders.size();++j){
+   if(indices[j]<0)continue;
+   auto row=r.removeFromTop(rowHeight);
+   labels[j].setBounds(row.removeFromLeft(std::min(151,row.getWidth()*46/100)).reduced(1,2));
+   sliders[j].setBounds(row.reduced(2));
+  }
+ }
+};
