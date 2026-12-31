@@ -198,7 +198,14 @@ public:
  void setRefresh(std::function<void()> action){panel.onRefresh=std::move(action);}
  void setEditRoot(std::function<void()> action){panel.onEditRoot=std::move(action);panel.updateRootPicker();}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
- bool draftHistory(bool redo){return panel.hierarchy.draftHistory(redo);}
+ bool graphHistory(bool redo){return panel.hierarchy.graphHistory(redo);}
+ bool liveSoundGestureContext()const{return panel.hierarchy.liveSoundGestureContext();}
+ void setSoundDrag(
+  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int)> begin,
+  std::function<void(int,int,bool)> value){
+  panel.hierarchy.onSoundDragBegin=std::move(begin);
+  panel.hierarchy.onSoundDragValue=std::move(value);
+ }
  bool soundInteracting()const{return panel.hierarchy.soundInteracting();}
  void refreshSoundReadiness(){panel.hierarchy.refreshSoundReadiness();}
  void soundNotice(juce::String message){panel.hierarchy.soundNotice(message);}

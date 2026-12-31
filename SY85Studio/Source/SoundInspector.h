@@ -22,7 +22,7 @@ private:
  std::array<juce::Label,8> labels;
  std::array<juce::Slider,8> sliders;
  std::array<int,8> indices{};
- bool updating=false,dragging=false;
+ bool updating=false,dragging=false,liveDrag=false,liveDragStarted=false;
  static void label(juce::Label& l,float size,bool bold=false){
   l.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
   l.setColour(juce::Label::textColourId,StudioLook::ink());
@@ -47,9 +47,10 @@ private:
    slider.setRange(parameter.minimum,parameter.maximum,1);
    slider.setValue(std::clamp(raw,parameter.minimum,parameter.maximum),juce::dontSendNotification);
    slider.setEnabled(context.writable&&mapped);
+   slider.setChangeNotificationOnlyOnRelease(!context.live);
    slider.setTooltip(!available?"No normal Voice data available":!mapped?
        "Preserved raw value "+juce::String(raw)+" is outside this parameter's supported range":
-       context.writable?juce::String(parameter.name)+" — change is committed when released":"Read-only source; start a local draft to edit");
+       context.writable?juce::String(parameter.name)+(context.live?" — live parameter edit":" — change is committed when released"):"Read-only source; start a local draft to edit");
    if(available&&!mapped)l.setText(juce::String(parameter.name)+" ["+juce::String(raw)+"]",juce::dontSendNotification);
   }
   resized();
@@ -58,6 +59,8 @@ public:
  std::function<void()> onBack,onDraft,onCopy,onAudition,onSave;
  std::function<void(bool)> onHistory;
  std::function<void(const sy85::studio::Bytes&,int,int)> onParameter;
+ std::function<bool(const sy85::studio::Bytes&,int)> onLiveBegin;
+ std::function<void(int,int,bool)> onLiveValue;
  SoundInspector(){
   label(title,20.f,true);label(scope,14.f,true);label(detail,13.f);
   detail.setJustificationType(juce::Justification::topLeft);
@@ -70,6 +73,7 @@ public:
   independent.onClick=[this]{if(onCopy)onCopy();};audition.onClick=[this]{if(onAudition)onAudition();};
   save.onClick=[this]{if(onSave)onSave();};
   undo.onClick=[this]{if(onHistory)onHistory(false);};redo.onClick=[this]{if(onHistory)onHistory(true);};
+  undo.setTooltip("Undo edit (Ctrl+Z)");redo.setTooltip("Redo edit (Ctrl+Y / Ctrl+Shift+Z)");
   for(size_t i=0;i<std::size(sy85::studio::soundPages);++i)page.addItem(sy85::studio::soundPages[i].name,int(i+1));
   page.setSelectedId(1,juce::dontSendNotification);
   page.onChange=[this]{refreshPage();};addAndMakeVisible(page);
@@ -80,11 +84,22 @@ public:
    slider.setTextBoxStyle(juce::Slider::TextBoxRight,false,56,24);
    slider.setScrollWheelEnabled(false);
    slider.setChangeNotificationOnlyOnRelease(true);
-   slider.onDragStart=[this]{dragging=true;};
-   slider.onDragEnd=[this]{dragging=false;};
+   slider.onDragStart=[this,j]{
+    dragging=true;liveDrag=context.live;liveDragStarted=false;
+    if(liveDrag&&context.writable&&onLiveBegin)liveDragStarted=onLiveBegin(context.raw,indices[j]);
+   };
+   slider.onDragEnd=[this,j]{
+    const bool finish=liveDrag&&liveDragStarted;dragging=liveDrag=liveDragStarted=false;
+    if(finish&&onLiveValue)onLiveValue(indices[j],int(sliders[j].getValue()),true);
+   };
    slider.onValueChange=[this,j]{
     const int index=indices[j];
-    if(updating||!context.writable||index<0||!onParameter)return;
+    if(updating||index<0)return;
+    if(dragging&&liveDrag){
+     if(liveDragStarted&&onLiveValue)onLiveValue(index,int(sliders[j].getValue()),false);
+     return;
+    }
+    if(!context.writable||!onParameter)return;
     // Copy the source before invoking the owner: a successful commit can
     // synchronously refresh the inspector and replace its Context.
     auto expected=context.raw;

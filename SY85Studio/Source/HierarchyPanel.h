@@ -281,7 +281,7 @@ class HierarchyPanel final : public juce::Component {
     "Changes affect this local Sound. Audition separately on the SY85.";
   }else if(c.live){
    c.scope="LIVE VOICE EDIT BUFFER";
-   c.detail="Current verified Voice. Changes apply on release; no bank write.";
+   c.detail="Current verified Voice. Live parameter editing; no bank write.";
   }else{
    c.scope="LOCAL SNAPSHOT";
    c.detail=raw?"Read-only Voice data. Start a draft to edit without switching hardware modes.":
@@ -307,11 +307,19 @@ class HierarchyPanel final : public juce::Component {
    }
   }
  }
+ bool beginSoundDrag(const sy85::studio::Bytes& expected,int index){
+  using namespace sy85::studio;
+  if(draft||fileBusy||auditionBusy||!soundInspector.isShowing()||!showSoundInspector||!soundTicket||
+     !nativeSoundRoot(view)||!onSoundDragBegin||!soundParameterAllowed(index))return false;
+  auto* raw=soundParameterSource(view.project().graph,view.branch().sound);
+  if(!raw||*raw!=expected)return false;
+  return onSoundDragBegin(*soundTicket,expected,index);
+ }
  bool soundHistory(bool redoAction){
   if(fileBusy||auditionBusy)return false;
   if(draft){finishEdit(redoAction?draft->redo(draft->generation()):draft->undo(draft->generation()));return true;}
   auto* raw=sy85::studio::soundParameterSource(view.project().graph,view.branch().sound);
-  if(!showSoundInspector||!soundTicket||!raw||!sy85::studio::nativeSoundRoot(view)||!onSoundHistory)return false;
+  if(!soundInspector.isShowing()||!showSoundInspector||!soundTicket||!raw||!sy85::studio::nativeSoundRoot(view)||!onSoundHistory)return false;
   auto expected=*raw;auto ticket=*soundTicket;
   return onSoundHistory(ticket,expected,redoAction);
  }
@@ -399,6 +407,12 @@ public:
  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int,int)> onSoundEdit;
  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,bool)> onSoundHistory;
  std::function<bool(bool)> onSoundHistoryAvailable;
+ std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int)> onSoundDragBegin;
+ std::function<void(int,int,bool)> onSoundDragValue;
+ bool liveSoundGestureContext()const{
+  return !draft&&!fileBusy&&!auditionBusy&&soundInspector.isShowing()&&showSoundInspector&&
+   soundTicket&&sy85::studio::nativeSoundRoot(view);
+ }
  bool soundInteracting()const{return soundInspector.isVisible()&&soundInspector.interacting();}
  void refreshSoundReadiness(){if(soundInspector.isVisible()&&!soundInteracting())refreshSoundInspector();}
  void soundNotice(juce::String message){if(soundInspector.isVisible())soundInspector.notice(message);}
@@ -422,6 +436,8 @@ public:
   soundInspector.onAudition=[this]{if(!auditionBusy&&!fileBusy&&onAudition){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
   soundInspector.onSave=[this]{saveDraft();};
   soundInspector.onHistory=[this](bool redoAction){soundHistory(redoAction);};
+  soundInspector.onLiveBegin=[this](const auto& raw,int index){return beginSoundDrag(raw,index);};
+  soundInspector.onLiveValue=[this](int index,int value,bool final){if(onSoundDragValue)onSoundDragValue(index,value,final);};
   soundInspector.onParameter=[this](const auto& expected,int i,int value){parameterEdited(expected,i,value);};
   audition.onClick=[this]{if(!auditionBusy&&!fileBusy&&onAudition){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
   root.onClick=[this]{focus(Focus::root);};instrument.onClick=[this]{focus(Focus::instrument);};
@@ -494,8 +510,10 @@ public:
   if(!sy85::studio::selectWorkspaceRoot(project,id))return false;
   return setSnapshot(std::move(project));
  }
- bool draftHistory(bool redoAction){
-  return draft.has_value()&&soundHistory(redoAction);
+ bool graphHistory(bool redoAction){
+  using namespace sy85::studio;
+  const auto target=graphHistoryTarget(fileBusy||auditionBusy||soundInteracting(),draft.has_value(),liveSoundGestureContext());
+  return target!=GraphHistoryTarget::none&&soundHistory(redoAction);
  }
  void setLibrary(const sy85::library::Collection& library){if(!fileBusy){librarySnapshot=library;refresh();}}
  juce::String report()const{

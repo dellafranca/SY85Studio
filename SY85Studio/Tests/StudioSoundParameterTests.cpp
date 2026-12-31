@@ -2,6 +2,7 @@
 #include "StudioCore/LegacyProject.h"
 #include "StudioCore/VoiceAudition.h"
 #include "StudioCore/ArrangementPlan.h"
+#include "EditHistory.h"
 #include <cassert>
 #include <fstream>
 #include <iterator>
@@ -13,7 +14,44 @@ int main(int argc,char** argv){
  assert(!soundEditTicketMatches(SoundEditTicket{18,99},ticket));
  assert(!soundEditTicketMatches(SoundEditTicket{17,100},ticket));
  assert(!soundEditTicketMatches(std::nullopt,ticket));
+ assert(graphHistoryTarget(false,true,true)==GraphHistoryTarget::draft);
+ assert(graphHistoryTarget(false,true,false)==GraphHistoryTarget::draft);
+ assert(graphHistoryTarget(false,false,true)==GraphHistoryTarget::liveSound);
+ assert(graphHistoryTarget(false,false,false)==GraphHistoryTarget::none);
+ assert(graphHistoryTarget(true,true,true)==GraphHistoryTarget::none);
+ assert(graphHistoryTarget(true,false,true)==GraphHistoryTarget::none);
  std::ifstream f(argv[1],std::ios::binary);Bytes raw((std::istreambuf_iterator<char>(f)),{});
+ // Continuous live edits send the latest value, not every mouse event.
+ // Only the exact original Voice and the last accepted bytes are retained.
+ const int cutoffIndex=soundParameterIndex(139),resonanceIndex=soundParameterIndex(133);
+ assert(cutoffIndex>=0&&resonanceIndex>=0);
+ SoundDrag drag(ticket,raw,cutoffIndex);
+ assert(!drag.request(resonanceIndex,30,false,100));
+ assert(!drag.request(cutoffIndex,128,false,100));
+ assert(drag.request(cutoffIndex,20,false,100)&&drag.ready(100));
+ auto first=soundParameterEdit(drag.expected,cutoffIndex,*drag.pending);
+ assert(first);drag.accepted(*first,100);
+ assert(drag.initial==raw&&drag.expected==*first&&!drag.pending);
+ assert(drag.request(cutoffIndex,40,false,101)&&!drag.ready(101));
+ assert(drag.request(cutoffIndex,60,false,104)&&!drag.ready(124));
+ assert(*drag.pending==60&&drag.ready(125));
+ auto middle=soundParameterEdit(drag.expected,cutoffIndex,*drag.pending);
+ assert(middle);drag.accepted(*middle,125);
+ assert(drag.request(cutoffIndex,80,true,126)&&drag.ready(126)&&!drag.done());
+ assert(!drag.request(cutoffIndex,90,false,127));
+ assert(!drag.expired(1125)&&drag.expired(1126));
+ auto last=soundParameterEdit(drag.expected,cutoffIndex,*drag.pending);
+ assert(last);drag.accepted(*last,130);
+ assert(drag.done()&&!drag.expired(1200)&&drag.expected==*last);
+ // One history entry for the entire sweep, not the intermediate positions.
+ sy85::EditHistory history;
+ assert(history.record(drag.initial,drag.expected,ticket.epoch,true));
+ Bytes current=drag.expected;
+ auto apply=[&](const auto& expected,const auto& target,bool live){assert(current==expected&&live);current=target;return true;};
+ assert(history.step(current,ticket.epoch,false,apply)&&current==raw);
+ assert(!history.can(current,ticket.epoch,false));
+ assert(history.step(current,ticket.epoch,true,apply)&&current==*last);
+ assert(!history.can(current,ticket.epoch+1,false));
  auto p=preserveLegacyProject(sy85::encodeProjectState(false,raw));assert(p&&p->active);
  HierarchyView v(*p);assert(v.selectLayer(0)&&nativeSoundRoot(v));
  const auto sound=v.branch().sound,wave=v.branch().waveform,inst=v.branch().instrument;

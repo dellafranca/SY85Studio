@@ -73,4 +73,34 @@ struct SoundEditTicket {
 inline bool soundEditTicketMatches(const std::optional<SoundEditTicket>& current,SoundEditTicket requested){
  return current&&*current==requested;
 }
+// Keyboard history has one owner: a draft, or the visible, verified live Sound.
+// Never fall through to unrelated native history from an offline snapshot.
+enum class GraphHistoryTarget {none,draft,liveSound};
+inline GraphHistoryTarget graphHistoryTarget(bool busy,bool draft,bool liveInspector){
+ return busy?GraphHistoryTarget::none:draft?GraphHistoryTarget::draft:
+  liveInspector?GraphHistoryTarget::liveSound:GraphHistoryTarget::none;
+}
+// One gesture owns a single mapped parameter in one verified Voice. Keep the
+// latest desired value, pace transmissions, and retain the exact last accepted
+// bytes so external parameter changes / recalled Voices cannot redirect it.
+struct SoundDrag {
+ SoundEditTicket ticket;
+ Bytes initial,expected;
+ int index=-1;
+ std::optional<int> pending;
+ uint64_t nextSend=0,releaseDeadline=0;
+ bool released=false;
+ static constexpr uint64_t intervalMs=25,releaseTimeoutMs=1000;
+ SoundDrag(SoundEditTicket t,const Bytes& raw,int i):ticket(t),initial(raw),expected(raw),index(i){}
+ bool request(int i,int value,bool finish,uint64_t now){
+  if(released||i!=index||!soundParameterEdit(expected,i,value))return false;
+  pending=value;
+  if(finish){released=true;releaseDeadline=now+releaseTimeoutMs;}
+  return true;
+ }
+ bool ready(uint64_t now)const{return pending&&(released||now>=nextSend);}
+ bool expired(uint64_t now)const{return released&&pending&&now>=releaseDeadline;}
+ bool done()const{return released&&!pending;}
+ void accepted(Bytes after,uint64_t now){expected=std::move(after);pending.reset();nextSend=now+intervalMs;}
+};
 }

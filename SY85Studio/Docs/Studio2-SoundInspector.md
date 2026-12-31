@@ -1,4 +1,4 @@
-# Studio 2.0-dev.8 — contextual Sound editing
+# Studio 2.0-dev.8 / dev.9 — contextual Sound editing
 
 The graph remains the primary workspace. Select a **Sound** card, or use
 **Parameters** in its details, to open the parameter inspector beside the
@@ -11,8 +11,10 @@ envelope rates and levels, pitch envelope rates and levels, LFO,
 modulation wheel/foot, aftertouch, and assignable sliders. These are
 explicitly mapped normal-Voice fields. Other native operations, including
 effects algorithms and waveform replacement, stay in the existing tools.
-Slider changes are committed on release (or a completed numeric edit), not
-streamed during a drag.
+In dev.9, verified live Sound slider changes stream while dragging, with
+a latest-value coalescer and a 25 ms minimum interval between normal
+updates. Release flushes the last requested value when the MIDI route
+is settled. Offline draft sliders still commit once on release.
 
 ## Editing scope
 
@@ -22,7 +24,12 @@ streamed during a drag.
   bytes and existing transfer/automation guards are checked again before
   each commit. DAW bridge live editing requires automation already armed.
   This path never sends a program selection, mode activation or slot write.
-  The inline Undo/Redo buttons use the existing native history path.
+  Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z use the same guarded history path as the
+  inline Undo/Redo buttons. A complete live sweep is one history entry
+  and one host automation gesture. Text fields retain ordinary text undo.
+  A changed Voice, connection, graph context or invalid edit cancels
+  the remaining slider updates. A busy transport can delay a final value
+  for up to one second, after which it is discarded with a status message.
 - Another Sound is read-only until a local draft is opened or started.
   Editing a draft changes only the chosen native parameter and its
   checksum; it does not send MIDI or overwrite the preserved legacy
@@ -51,11 +58,14 @@ powershell -ExecutionPolicy Bypass -File .\Build-Development.ps1 -Launch
    Select its Sound. Verify the highlighted branch and the parameter
    groups remain visible, the scope shows current verified Voice, and
    filter cutoff/resonance match the native editor.
-2. Change cutoff and resonance, releasing each slider. Verify the synth
-   responds, MIDI diagnostics show the same parameter route as the
-   existing editor, and the native editor agrees. Verify inline Undo and
-   Redo. In a DAW, verify the same mapped automation parameter with the
-   bridge already armed; do not expect continuous drag automation yet.
+2. Play a sustained note and sweep cutoff and resonance slowly. Verify
+   the sound changes during the drag, MIDI diagnostics show intermediate
+   parameter updates, and the native editor agrees with the final value.
+   With focus outside numeric text editing, press Ctrl+Z once to restore
+   the value before the sweep; Ctrl+Y restores the final value. Repeat
+   via the inline Undo/Redo buttons (allow the brief bulk-restore guard
+   to clear between actions). In a DAW, verify the same mapped automation
+   parameter with the bridge already armed and one gesture per sweep.
 3. In an archived or layered Voice, select Sound; verify no live parameter
    edits are possible, start a local draft, change one parameter, undo/redo
    and save/reopen. No MIDI or hardware mode change should result. Verify
@@ -70,5 +80,8 @@ powershell -ExecutionPolicy Bypass -File .\Build-Development.ps1 -Launch
 
 All 68 portable tests passed, including the new Sound parameter suite.
 The focused suite additionally verifies the edit ticket's generation and
-epoch guard. JUCE/Windows compilation, visual acceptance and MIDI/
-automation testing on the physical SY85 remain to be completed.
+epoch guard, shortcut ownership, coalescing, final-value delivery policy
+and one undo/redo entry for a sweep. Dev.8 Windows UI/navigation and
+Sound inspector were visually confirmed by the maintainer; dev.9
+JUCE/Windows compilation and real-time hardware acceptance remain to be
+completed.
