@@ -61,6 +61,48 @@ int main(){
  auto apply=[&](const Bytes& before,const Bytes& after,bool safe){assert(safe&&current==before&&pf::liveDifference(before,after));current=after;return true;};
  assert(history.step(current,ticket.epoch,false,apply)&&current==raw);
  assert(history.step(current,ticket.epoch,true,apply)&&current==*l);
+ // A queued Redo after Undo may become ready only after MIDI flush.
+ // The exact current bytes and same ticket are required the whole time.
+ using State=PerformanceHistoryRequest::State;
+ PerformanceHistoryRequest earlyRedo{ticket,raw,true,3500};
+ assert(earlyRedo.state(ticket,true,true,false,100)==State::wait);
+ assert(earlyRedo.state(ticket,true,true,true,200)==State::ready);
+ assert(earlyRedo.state(PerformanceEditTicket{1,2,4},true,true,true,200)==State::cancel);
+ assert(earlyRedo.state({},true,true,true,200)==State::cancel);
+ assert(earlyRedo.state(ticket,false,true,true,200)==State::cancel);
+ assert(earlyRedo.state(ticket,true,false,true,200)==State::cancel);
+ assert(earlyRedo.state(ticket,true,true,false,3500)==State::cancel);
+ // Graph pan goes through the native live mixer. Confirm both endpoints,
+ // all four layer subgroups, and an early undo/redo of the exact pan edit.
+ for(int layer=0;layer<4;++layer){
+  PerformanceParameter pan{layer,int(pf::Field::pan)};
+  auto left=performanceMixEdit(raw,pan,-31),right=performanceMixEdit(raw,pan,31);
+  assert(left&&right);
+  assert((*left)[pf::layerOffset(layer)+7]==1&&(*right)[pf::layerOffset(layer)+7]==63);
+  pf::LiveStream panStream;assert(panStream.arm(raw));
+  sy85::EditHistory panHistory;
+  assert(panHistory.record(raw,*left,ticket.epoch,true));
+  auto active=*left;panStream.edited(raw,active);
+  auto flushPan=[&](int wire){
+   assert(panStream.flush(active,3,[&](const Bytes& packet){
+    assert(packet==Bytes({0xf0,0x43,0x10,0x29,1,uint8_t(layer+1),0,5,0,uint8_t(wire),0xf7}));return true;
+   })==1);
+   assert(panStream.settled(active));
+  };
+  flushPan(1);
+  assert(panHistory.record(active,*right,ticket.epoch,true));
+  panStream.edited(active,*right);active=*right;flushPan(63);
+  auto stage=[&](const Bytes& before,const Bytes& after,bool safe){
+   assert(safe&&active==before);panStream.edited(before,after);active=after;return true;
+  };
+  assert(panHistory.step(active,ticket.epoch,false,stage)&&active==*left);
+  PerformanceHistoryRequest redoPan{ticket,active,true,3500};
+  assert(redoPan.state(ticket,true,panHistory.can(active,ticket.epoch,true),panStream.settled(active),250)==State::wait);
+  flushPan(1);
+  assert(redoPan.state(ticket,true,panHistory.can(active,ticket.epoch,true),panStream.settled(active),350)==State::ready);
+  assert(panHistory.step(active,ticket.epoch,true,stage)&&active==*right);flushPan(63);
+ }
+
  GraphDraft d(*p);const auto rev=p->graph.find(inst)->revision;
  assert(!d.editPerformanceParameter(inst,rev+1,level,32,d.generation()));
  assert(!d.editPerformanceParameter(inst,rev,level,32,0));

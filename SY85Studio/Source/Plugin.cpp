@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.11";
+static constexpr char studioDisplayVersion[]="2.0-dev.12";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1508,6 +1508,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  uint64_t nextGraphRefresh=0,graphSoundFastRefreshUntil=0;
  std::optional<sy85::studio::SoundDrag> graphSoundDrag;
  std::optional<sy85::studio::PerformanceDrag> graphPerformanceDrag;
+ std::optional<sy85::studio::PerformanceHistoryRequest> pendingGraphPerformanceHistory;
  sy85::studio::VoiceAudition workspaceAudition;
  uint64_t workspaceAuditionEpoch=0;
  int workspaceAuditionChannel=1;
@@ -1758,11 +1759,17 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   });
   graphSoundFastRefreshUntil=nowMs()+1200;refreshGraphSnapshot(true);return applied;
  }
- bool graphPerformanceReady(bool settled=true){
-  if(!showGraphWorkspace||showLibrary||showSamples||!showPerformance||showMulti||slotUnconfirmed||libraryBusy()||
-     fxMaskUncertain||processor.isNative()||!hasInput()||!hasOutput()||seenMidiEpoch!=processor.midiEpoch())return false;
+ // Identity survives a pending parameter transmission or the known local
+ // edit-buffer/EXIT transfer. Writability still requires full MIDI readiness.
+ bool graphPerformanceIdentityReady(){
+  if(!showGraphWorkspace||showLibrary||showSamples||!showPerformance||showMulti||slotUnconfirmed||
+     workspaceAudition.active()||monitor.active()||fxMaskUncertain||processor.isNative()||!hasInput()||!hasOutput()||
+     seenMidiEpoch!=processor.midiEpoch())return false;
   const auto p=processor.readPerformance();
-  if(!p.active||!p.confirmed||!p.live||!sy85::pf::layout(p.raw))return false;
+  return p.active&&p.confirmed&&p.live&&sy85::pf::layout(p.raw);
+ }
+ bool graphPerformanceReady(bool settled=true){
+  if(!graphPerformanceIdentityReady()||libraryBusy())return false;
   if(settled){
    {juce::ScopedLock guard(lock);if(!received.isEmpty())return false;}
    if(processor.hasOutgoingMidi()||processor.bridgeConnection().hasPendingUiCommands()||!processor.settledPerformance())return false;
@@ -1770,18 +1777,21 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   return true;
  }
  std::optional<sy85::studio::PerformanceEditTicket> graphPerformanceBinding(const sy85::studio::Bytes& expected,bool settled=true){
-  if(!graphPerformanceReady(settled))return {};
+  if(settled?!graphPerformanceReady():!graphPerformanceIdentityReady())return {};
   const auto epoch=processor.midiEpoch();
   std::optional<sy85::studio::PerformanceEditTicket> ticket;
   processor.withPatchAuthority(epoch,true,[&]{
-   if(!graphPerformanceReady(settled))return;
+   if(settled?!graphPerformanceReady():!graphPerformanceIdentityReady())return;
    const auto p=processor.readPerformance();
    if(p.raw==expected)ticket=sy85::studio::PerformanceEditTicket{epoch,p.recallGeneration,graphPerformanceGeneration};
   });
   return ticket;
  }
+ bool graphPerformanceHistoryAvailable(bool redo){
+  return graphPerformanceIdentityReady()&&!pendingGraphPerformanceHistory&&!graphPerformanceDrag&&!graphSoundDrag&&history.can(historySnapshot(),seenMidiEpoch,redo);
+ }
  bool graphPerformanceEdit(sy85::studio::PerformanceEditTicket ticket,const sy85::studio::Bytes& expected,sy85::studio::PerformanceParameter key,int value){
-  if(graphPerformanceDrag||graphSoundDrag)return false;
+  if(graphPerformanceDrag||graphSoundDrag||pendingGraphPerformanceHistory)return false;
   auto candidate=sy85::studio::performanceMixEdit(expected,key,value);
   if(!candidate)return false;if(*candidate==expected)return true;
   collectGraphSoundInput();bool applied=false;
@@ -1797,7 +1807,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   return applied;
  }
  bool beginGraphPerformanceDrag(sy85::studio::PerformanceEditTicket ticket,const sy85::studio::Bytes& expected,sy85::studio::PerformanceParameter key){
-  if(graphPerformanceDrag||graphSoundDrag||sy85::studio::performanceSwitch(key)||!sy85::studio::performanceMixSpec(key))return false;
+  if(graphPerformanceDrag||graphSoundDrag||pendingGraphPerformanceHistory||sy85::studio::performanceSwitch(key)||!sy85::studio::performanceMixSpec(key))return false;
   collectGraphSoundInput();bool started=false;
   processor.withPatchAuthority(ticket.epoch,true,[&]{
    if(!sy85::studio::performanceTicketMatches(graphPerformanceBinding(expected),ticket))return;
@@ -1827,7 +1837,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    finishGraphPerformanceDrag();return;
   }
   collectGraphSoundInput();
-  if(!performanceTicketMatches(graphPerformanceBinding(drag.expected,false),drag.ticket)){
+  if(!graphPerformanceReady(false)||!performanceTicketMatches(graphPerformanceBinding(drag.expected,false),drag.ticket)){
    finishGraphPerformanceDrag("Performance or connection changed; remaining edits cancelled.");return;
   }
   if(drag.expired(nowMs())){finishGraphPerformanceDrag("MIDI busy; final value not staged.");return;}
@@ -1839,7 +1849,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(*candidate==drag.expected){drag.accepted(*candidate);if(drag.done())finishGraphPerformanceDrag();return;}
   bool applied=false;
   processor.withPatchAuthority(drag.ticket.epoch,true,[&]{
-   if(!performanceTicketMatches(graphPerformanceBinding(drag.expected,false),drag.ticket))return;
+   if(!graphPerformanceReady(false)||!performanceTicketMatches(graphPerformanceBinding(drag.expected,false),drag.ticket))return;
    {juce::ScopedLock guard(lock);if(!received.isEmpty())return;}
    // Processor edits feed the same bounded Performance LiveStream as the
    // native faders. The timer handles transport; no duplicate MIDI sender.
@@ -1855,12 +1865,37 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   serviceGraphPerformanceDrag();
  }
  bool graphPerformanceHistory(sy85::studio::PerformanceEditTicket ticket,const sy85::studio::Bytes& expected,bool redo){
-  if(graphPerformanceDrag||graphSoundDrag)return false;
-  collectGraphSoundInput();bool applied=false;
-  processor.withPatchAuthority(ticket.epoch,true,[&]{
-   if(sy85::studio::performanceTicketMatches(graphPerformanceBinding(expected),ticket))applied=applyHistory(redo,true);
-  });
-  graphSoundFastRefreshUntil=nowMs()+1500;refreshGraphSnapshot(true);return applied;
+  using namespace sy85::studio;
+  if(graphPerformanceDrag||graphSoundDrag||!graphPerformanceHistoryAvailable(redo))return false;
+  collectGraphSoundInput();
+  if(!performanceTicketMatches(graphPerformanceBinding(expected,false),ticket))return false;
+  pendingGraphPerformanceHistory=PerformanceHistoryRequest{ticket,expected,redo,nowMs()+3500};
+  serviceGraphPerformanceHistory();
+  if(pendingGraphPerformanceHistory){
+   graphSoundFastRefreshUntil=nowMs()+3500;refreshGraphSnapshot(true);
+   if(dependencyWindow)dependencyWindow->soundNotice(redo?"Redo queued; waiting for MIDI.":"Undo queued; waiting for MIDI.");
+  }
+  return true;
+ }
+ void serviceGraphPerformanceHistory(){
+  using namespace sy85::studio;
+  if(!pendingGraphPerformanceHistory)return;
+  const auto action=*pendingGraphPerformanceHistory;
+  const auto current=graphPerformanceBinding(action.expected,false);
+  const bool context=dependencyWindow&&dependencyWindow->livePerformanceHistoryContext(action.ticket,action.expected);
+  const bool available=history.can(action.expected,action.ticket.epoch,action.redo)&&!graphPerformanceDrag&&!graphSoundDrag;
+  const auto state=action.state(current,context,available,graphPerformanceReady(),nowMs());
+  if(state==PerformanceHistoryRequest::State::wait)return;
+  pendingGraphPerformanceHistory.reset();
+  bool applied=false;
+  if(state==PerformanceHistoryRequest::State::ready)
+   processor.withPatchAuthority(action.ticket.epoch,true,[&]{
+    if(performanceTicketMatches(graphPerformanceBinding(action.expected),action.ticket))applied=applyHistory(action.redo,true);
+   });
+  graphSoundFastRefreshUntil=nowMs()+1500;refreshGraphSnapshot(true);
+  if(dependencyWindow)dependencyWindow->soundNotice(applied?(action.redo?"Redo staged for live MIDI.":"Undo staged for live MIDI."):
+   "History cancelled: Performance changed or MIDI did not settle.");
+  if(!applied)append("Graph Performance history cancelled | Context changed or MIDI not ready");
  }
  void refreshGraphSnapshot(bool force=false){
   if(!dependencyWindow||dependencyWindow->hasDraft()||workspaceAudition.active()||graphSoundDrag||graphPerformanceDrag)return;
@@ -2947,7 +2982,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     if(showPerformance){
      if(f.kind=="PF"&&sy85::pf::validRaw({raw,size_t(m.getRawDataSize())})){
       bool matched=(!slotRead||(slots.pending&&slots.pending->performance&&slots.epoch==processor.midiEpoch()))&&performanceDeadline&&nowMs()<=performanceDeadline&&sy85::pf::capture({raw,size_t(m.getRawDataSize())});
-      if(matched){performanceDeadline=0;slotUnconfirmed=false;
+      if(matched){const bool wasSlotRead=slotRead;performanceDeadline=0;slotUnconfirmed=false;
        if(fxMonitor){
         const bool ok=finishFxMonitor({raw,size_t(m.getRawDataSize())});
         if(ok&&!hardwareRead)scheduleExit(sy85::RemoteExitSequence::Trigger::performanceReceived);
@@ -2964,7 +2999,20 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
          else{pendingPfLoad=false;modeRestore.clear();modeRestoreEpoch=0;append("Project Performance retained offline | Mode readback failed or local state changed");}
         }
         if(!verified)pendingPfLoad=false;append(verified?"Hardware Performance format verified; staged patch preserved":"Hardware Performance format differs; staged patch retained");refreshPerformance();performancePanel.notify(verified?"Hardware format verified | Staged patch retained":"Different hardware layout | Use Receive Performance and Save patch SYX for analysis");}
-       else{if(processor.readPerformance().raw!=sy85::pf::Bytes(raw,raw+m.getRawDataSize()))history.clear();processor.rememberPerformance({raw,size_t(m.getRawDataSize())},true);processor.armPerformanceLive(sy85::pf::Bytes(raw,raw+m.getRawDataSize()),hasInput()&&hasOutput());append("RX Performance edit buffer "+juce::String(m.getRawDataSize())+" bytes");
+       else{
+        const auto previous=processor.readPerformance().raw;
+        const auto reply=std::span<const uint8_t>(raw,size_t(m.getRawDataSize()));
+        if(sy85::pf::layout(reply)&&sy85::pf::layout(previous)&&!wasSlotRead&&
+           std::equal(previous.begin()+105,previous.begin()+113,reply.begin()+105)){
+         juce::String report="RX Performance pan readback (local -> hardware): ";
+         for(int l=0;l<4;++l){
+          const int expected=sy85::pf::value(previous,l,sy85::pf::Field::pan),actual=sy85::pf::value(reply,l,sy85::pf::Field::pan);
+          if(l)report+=" | ";
+          report+=juce::String("ABCD").substring(l,l+1)+" "+juce::String(expected)+" -> "+juce::String(actual)+(expected==actual?" OK":" differs");
+         }
+         append(report);
+        }
+        if(previous!=sy85::pf::Bytes(raw,raw+m.getRawDataSize()))history.clear();processor.rememberPerformance({raw,size_t(m.getRawDataSize())},true);processor.armPerformanceLive(sy85::pf::Bytes(raw,raw+m.getRawDataSize()),hasInput()&&hasOutput());append("RX Performance edit buffer "+juce::String(m.getRawDataSize())+" bytes");
         auto frame=std::span<const uint8_t>(raw,size_t(m.getRawDataSize()));
         if(sy85::pf::layout(frame))for(int l=0;l<4;++l)append(juce::String(sy85::pf::layerReferenceDiagnostic(frame,l)));}}
       else append("Unsolicited Performance dump ignored; use Receive Performance");
@@ -3054,7 +3102,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     return true;
    });
   }
-  flushDirectEdit();serviceGraphSoundDrag();refreshWaveBrowser();refreshLibrary();refreshPerformance();
+  serviceGraphPerformanceHistory();flushDirectEdit();serviceGraphSoundDrag();refreshWaveBrowser();refreshLibrary();refreshPerformance();
   if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();
  }
  void updateRoutingControls(){
@@ -3335,7 +3383,10 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   [this](auto ticket,const auto& raw,int index){return beginGraphSoundDrag(ticket,raw,index);},
   [this](int index,int value,bool final){updateGraphSoundDrag(index,value,final);});
  dependencyWindow->setPerformanceEditor(
-  [this](const auto& raw){return graphPerformanceBinding(raw);},
+  [this](const auto& raw){return graphPerformanceBinding(raw,false);},
+  [this]{return !pendingGraphPerformanceHistory&&graphPerformanceReady();},
+  [this](bool redo){return graphPerformanceHistoryAvailable(redo);},
+  [this]{return pendingGraphPerformanceHistory.has_value();},
   [this](auto ticket,const auto& raw,auto key,int value){return graphPerformanceEdit(ticket,raw,key,value);},
   [this](auto ticket,const auto& raw,auto key){return beginGraphPerformanceDrag(ticket,raw,key);},
   [this](auto key,int value,bool final){updateGraphPerformanceDrag(key,value,final);},

@@ -1,5 +1,7 @@
 #pragma once
 #include "HierarchyCard.h"
+#include "FineSlider.h"
+#include "MusicalValues.h"
 #include "StudioCore/PerformanceParameters.h"
 #include <functional>
 
@@ -18,7 +20,7 @@ private:
  juce::Label title,scope,detail;
  HierarchyAction back{"Details"},enable{"Layer on"},makeDraft{"Edit local draft"},save{"Save draft"},undo{"Undo"},redo{"Redo"};
  std::array<juce::Label,7> labels;
- std::array<juce::Slider,7> sliders;
+ std::array<sy85::ui::FineSlider,7> sliders;
  std::array<Key,7> keys{};
  bool updating=false,dragging=false,liveDrag=false,started=false;
  static void style(juce::Label& l,float size,bool bold=false){
@@ -33,6 +35,7 @@ public:
  std::function<bool(const Bytes&,Key)> onLiveBegin;
  std::function<void(Key,int,bool)> onLiveValue;
  PerformanceInspector(){
+  setWantsKeyboardFocus(true);
   style(title,20,true);style(scope,14,true);style(detail,13);detail.setJustificationType(juce::Justification::topLeft);
   for(auto* l:{&title,&scope,&detail})addAndMakeVisible(*l);
   for(auto* b:{&back,&enable,&makeDraft,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
@@ -70,11 +73,18 @@ public:
  void setContext(Context c){
   using namespace sy85::studio;
   juce::ScopedValueSetter<bool> guard(updating,true);context=std::move(c);
+  // Preserve a keyboard target when the last edited control or history
+  // button becomes disabled during MIDI settling. Text-entry shortcuts
+  // still belong to an actively editing TextEditor.
+  auto* focused=juce::Component::getCurrentlyFocusedComponent();
+  if(context.live&&focused&&isParentOf(focused)&&!dynamic_cast<juce::TextEditor*>(focused)&&
+     (!context.writable||(focused==&undo&&!context.canUndo)||(focused==&redo&&!context.canRedo)))
+   grabKeyboardFocus();
   title.setText(context.name,juce::dontSendNotification);title.setTooltip(context.name);
   scope.setText(context.scope,juce::dontSendNotification);
   scope.setColour(juce::Label::textColourId,context.live?StudioLook::ready():context.draft?StudioLook::accent():StudioLook::muted());notice(context.detail);
   const bool layer=context.layer>=0,valid=sy85::pf::layout(context.raw);
-  enable.setVisible(layer);enable.setButtonText(context.enabled?"Layer ON — disable":"Layer OFF — enable");enable.setEnabled(context.canSwitch);
+  enable.setVisible(layer);enable.setButtonText(context.enabled?"Layer ON - disable":"Layer OFF - enable");enable.setEnabled(context.canSwitch);
   makeDraft.setVisible(!context.draft);makeDraft.setEnabled(context.canDraft);save.setVisible(context.draft);save.setEnabled(context.canSave);
   undo.setVisible(context.live||context.draft);redo.setVisible(context.live||context.draft);undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
   for(size_t j=0;j<sliders.size();++j){
@@ -84,12 +94,20 @@ public:
    keys[j]=key;auto spec=performanceMixSpec(key);if(!spec)continue;
    const int value=performanceMixValue(context.raw,key);
    auto& s=sliders[j];labels[j].setText(spec->name,juce::dontSendNotification);s.setRange(spec->min,spec->max,1);
-   s.setValue(value,juce::dontSendNotification);s.setChangeNotificationOnlyOnRelease(!context.live);
+   const bool pan=layer&&key.index==int(sy85::pf::Field::pan);
+   s.textFromValueFunction=[pan](double v){return juce::String(sy85::ui::formatValue(pan?sy85::ui::MusicalValue::pan:sy85::ui::MusicalValue::number,int(v)));};
+   s.valueFromTextFunction=[pan,min=spec->min,max=spec->max,&s](const juce::String& text){
+    auto n=sy85::ui::parseValue(pan?sy85::ui::MusicalValue::pan:sy85::ui::MusicalValue::number,text.toStdString(),min,max);
+    return n?double(*n):s.getValue();
+   };
+   s.setDoubleClickReturnValue(pan,0);
+   s.setValue(value,juce::dontSendNotification);s.updateText();s.setChangeNotificationOnlyOnRelease(!context.live);
    const int probe=value==spec->max?spec->min:spec->max;
    const bool mapped=value>=spec->min&&value<=spec->max&&performanceMixEdit(context.raw,key,probe).has_value();
    s.setEnabled(context.writable&&(!layer||context.enabled)&&mapped);
-   s.setTooltip(juce::String(spec->name)+(!mapped?" — preserved native encoding is not live-editable":
-    context.live?" — live Performance edit":" — local draft on release"));
+   s.setTooltip(juce::String(spec->name)+(!mapped?" - preserved native encoding is not live-editable":
+    pan?" - L31 to R31, C centre. Stereo FX and other layers may mask audible pan.":
+    context.live?" - live Performance edit":" - local draft on release"));
   }
   resized();
  }

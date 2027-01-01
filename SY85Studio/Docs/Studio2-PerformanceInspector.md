@@ -67,3 +67,25 @@ ticket checks, coalescing and grouped history, draft transactions, shared
 Instrument protection and retained original project state. Dev.10
 real-time Voice filter and accelerated undo/redo were confirmed on the
 physical SY85. Dev.11 JUCE/Windows build and hardware testing are pending.
+
+## Dev.12 follow-up
+
+- Keep a live Performance's exact identity during transport settling, but
+  disable new parameter edits until ready. Undo/Redo can be queued for up
+  to 3.5 seconds, then applied only if the same snapshot, connection,
+  selection, inspector and history entry still match. Cancel on a context
+  change rather than sending stale edits. The inspector reports waiting.
+- The Pan control now displays L31/C/R31, accepts the same signed/labelled
+  values as the native editor, and double-clicks to centre. The layer
+  toggle uses ASCII text to eliminate Windows source-encoding corruption.
+- The graph pan test checks subgroup 1..4, parameter 5, raw 1 and 63,
+  and the undo/redo sequence through LiveStream. This is a wire-level
+  check, not proof of acoustic panning. On a layered stereo/effected patch
+  other layers and FX can mask a layer's pan. Test a single active layer
+  with both physical stereo channels; compare native Performance pan.
+  If needed, after the sweep settles use Patch Actions > Receive
+  Performance, open MIDI Diagnostics, and inspect the "RX Performance pan
+  readback" line. It compares local against received values for the same
+  named Performance (not a stored-slot selection). Receive replaces local
+  state with the hardware's reply and may clear incompatible history.
+  No speculative change to the MIDI pan encoding or FX routing is made.

@@ -274,15 +274,18 @@ class HierarchyPanel final : public juce::Component {
    juce::String("Layer ")+juce::String("ABCD").substring(performanceLayer,performanceLayer+1);
   const bool busy=fileBusy||auditionBusy,shared=view.project().graph.usedBy(b.instrument).size()>1;
   if(!draft&&!busy&&nativePerformanceRoot(view)&&onPerformanceBinding)performanceTicket=onPerformanceBinding(*raw);
-  c.live=performanceTicket.has_value();c.writable=!busy&&(c.live||(draft&&!shared));
+  c.live=performanceTicket.has_value();
+  const bool ready=c.live&&onPerformanceReady&&onPerformanceReady();
+  const bool queued=c.live&&onPerformanceHistoryPending&&onPerformanceHistoryPending();
+  c.writable=!busy&&(ready||(draft&&!shared));
   c.canSwitch=c.writable&&performanceLayer>=0&&b.layer&&(b.layer->sound||b.layer->enabled);
   c.canDraft=!draft&&!busy;c.canSave=draft&&!busy;
-  c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(false));
-  c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(true));
+  c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(false));
+  c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(true));
   c.scope=draft?"LOCAL DRAFT":c.live?"LIVE PERFORMANCE EDIT BUFFER":"LOCAL SNAPSHOT";
   juce::String description=performanceLayer<0?"Instrument mix":juce::String(view.name(b.sound));
   c.detail=description+" | "+(draft?(shared?"Shared Instrument. Make track independent in Details.":"Local mix only; no MIDI."):
-   c.live?"Live mix; no bank write.":"Read-only Performance; edit a local draft.");
+   c.live?(queued?"History queued; waiting for MIDI.":ready?"Live mix; no bank write.":"Waiting for MIDI; history can be queued."):"Read-only Performance; edit a local draft.");
   performanceInspector.setContext(std::move(c));performanceInspector.setVisible(true);performanceInspector.toFront(false);
  }
  void performanceEdited(const sy85::studio::Bytes& expected,sy85::studio::PerformanceParameter key,int value){
@@ -379,7 +382,9 @@ class HierarchyPanel final : public juce::Component {
    auto* raw=sy85::studio::performanceMixSource(view.project().graph,view.branch().instrument);
    if(!raw||!sy85::studio::nativePerformanceRoot(view))return false;
    auto expected=*raw;auto ticket=*performanceTicket;
-   return onPerformanceHistory(ticket,expected,redoAction);
+   const bool ok=onPerformanceHistory(ticket,expected,redoAction);
+   if(!ok)performanceInspector.notice(redoAction?"No redo available for this Performance.":"No undo available for this Performance.");
+   return ok;
   }
   auto* raw=sy85::studio::soundParameterSource(view.project().graph,view.branch().sound);
   if(!soundInspector.isShowing()||!showSoundInspector||!soundTicket||!raw||!sy85::studio::nativeSoundRoot(view)||!onSoundHistory)return false;
@@ -477,6 +482,13 @@ public:
  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,sy85::studio::PerformanceParameter)> onPerformanceDragBegin;
  std::function<void(sy85::studio::PerformanceParameter,int,bool)> onPerformanceDragValue;
  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,bool)> onPerformanceHistory;
+ std::function<bool()> onPerformanceReady,onPerformanceHistoryPending;
+ std::function<bool(bool)> onPerformanceHistoryAvailable;
+ bool livePerformanceHistoryContext(sy85::studio::PerformanceEditTicket ticket,const sy85::studio::Bytes& expected)const{
+  if(draft||fileBusy||auditionBusy||!performanceInspector.isShowing()||!performanceContext()||!sy85::studio::nativePerformanceRoot(view))return false;
+  const auto* raw=sy85::studio::performanceMixSource(view.project().graph,view.branch().instrument);
+  return raw&&*raw==expected&&sy85::studio::performanceTicketMatches(performanceTicket,ticket);
+ }
  bool livePerformanceGestureContext(sy85::studio::PerformanceParameter key)const{
   return !draft&&!fileBusy&&!auditionBusy&&performanceInspector.isShowing()&&performanceContext()&&performanceTicket&&
    performanceLayer==key.layer&&sy85::studio::nativePerformanceRoot(view);

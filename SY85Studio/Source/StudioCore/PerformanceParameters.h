@@ -62,6 +62,19 @@ struct PerformanceEditTicket {
 inline bool performanceTicketMatches(const std::optional<PerformanceEditTicket>& current,PerformanceEditTicket requested){
  return current&&*current==requested;
 }
+// An early history shortcut may wait for the previous MIDI edit to settle,
+ // but must never be applied to a changed snapshot, connection or selection.
+struct PerformanceHistoryRequest {
+ PerformanceEditTicket ticket;
+ Bytes expected;
+ bool redo=false;
+ uint64_t deadline=0;
+ enum class State {cancel,wait,ready};
+ State state(const std::optional<PerformanceEditTicket>& current,bool context,bool available,bool settled,uint64_t now)const{
+  if(!context||!available||!performanceTicketMatches(current,ticket)||now>=deadline)return State::cancel;
+  return settled?State::ready:State::wait;
+ }
+};
 // Stage only the latest requested value through the existing live coalescer.
 struct PerformanceDrag {
  PerformanceEditTicket ticket;
