@@ -19,7 +19,7 @@ int main(int argc,char** argv){
   CHECK(allowedBridgeTx(remoteExit(true,d)));CHECK(allowedBridgeTx(remoteExit(false,d)));
   CHECK(allowedBridgeTx(remoteSong(true,d)));CHECK(allowedBridgeTx(remoteSong(false,d)));
   for(bool inc:{false,true})for(bool press:{false,true})CHECK(allowedBridgeTx(remoteSongStep(inc,press,d)));
-  for(int key=0;key<128;++key){auto remote=remoteSong(true,d);remote[7]=uint8_t(key);CHECK(allowedBridgeTx(remote)==(key==4||key==13||key==25||key==32||key==33));}
+  for(int key=0;key<128;++key){auto remote=remoteSong(true,d);remote[7]=uint8_t(key);CHECK(allowedBridgeTx(remote)==(key==4||key==11||key==12||key==13||key==25||key==32||key==33));}
   auto invalidRemote=remoteSong(true,d);invalidRemote[9]=63;CHECK(!allowedBridgeTx(invalidRemote));
   for(const auto& p:parameters) {
    CHECK(allowedBridgeTx(parameterChange(p,p.minimum,d)));

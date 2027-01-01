@@ -45,7 +45,12 @@ class HierarchyPanel final : public juce::Component {
   if(!draft&&!fileBusy&&!auditionBusy&&readStoredAction)
    if(auto target=sy85::studio::selectedStoredPatch(view,instrument))readStoredAction(*target,instrument);
  }
- std::function<bool()> auditionAvailable;
+ std::function<bool()> auditionAvailable,modeProbeAvailable;
+ std::function<void(bool)> modeProbeAction;
+ bool canModeProbe(bool instrument)const{
+  return !draft&&!fileBusy&&!auditionBusy&&modeProbeAvailable&&modeProbeAvailable()&&
+    sy85::studio::selectedStoredPatch(view,instrument).has_value();
+ }
  bool canAuditionNow()const{return bool(onAudition)&&(!auditionAvailable||auditionAvailable());}
  SoundInspector soundInspector;
  PerformanceInspector performanceInspector;
@@ -362,6 +367,7 @@ class HierarchyPanel final : public juce::Component {
   c.writable=raw&&!busy&&(ready||(draft&&!shared));
   c.canSwitch=c.writable&&performanceLayer>=0&&b.layer&&(b.layer->sound||b.layer->enabled);
   c.canDraft=raw&&!draft&&!busy;c.canSave=draft&&!busy;
+  c.canModeProbe=raw&&performanceLayer<0&&canModeProbe(true);
   c.canBackup=!raw&&canResolve(b.instrument);
   c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(false));
   c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(true));
@@ -416,6 +422,7 @@ class HierarchyPanel final : public juce::Component {
   c.canDraft=!draft&&!busy&&raw;
   c.canBackup=!raw&&canResolve(b.sound);
   c.canCopy=draft&&shared&&layerChosen()&&b.layer.has_value()&&!busy&&view.project().graph.usedBy(b.instrument).size()<=1;
+  c.canModeProbe=raw&&canModeProbe(false);
   c.canAudition=!busy&&canAuditionNow()&&!voiceAuditionCandidate(view).empty();
   c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(false));
   c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(true));
@@ -493,7 +500,7 @@ class HierarchyPanel final : public juce::Component {
   const auto* raw=soundParameterSource(view.project().graph,view.branch().sound);
   const bool ready=raw&&!draft&&!fileBusy&&!auditionBusy&&nativeSoundAssetRoot(view)&&onSoundBinding&&onSoundBinding(*raw).has_value()&&bool(onWaveStage);
   waveInspector.setVoice(raw?std::span<const uint8_t>(*raw):std::span<const uint8_t>{},!ready,ready,
-   ready?juce::String{}:juce::String("Read only — verified current Voice required"));
+   ready?juce::String{}:juce::String("Read only - verified current Voice required"));
   waveInspector.toFront(false);
  }
  InspectorPage activeInspector()const{
@@ -692,6 +699,9 @@ public:
   }
   return {};
  }
+ void setModeProbe(std::function<void(bool)> action,std::function<bool()> available){
+  modeProbeAction=std::move(action);modeProbeAvailable=std::move(available);refresh();
+ }
  void setAudition(std::function<void(sy85::studio::Bytes)> action,std::function<bool()> available){onAudition=std::move(action);auditionAvailable=std::move(available);refresh();}
  void setAuditionBusy(bool busy){
   auditionBusy=busy;audition.setButtonText(busy?"Audition in progress...":"Audition on SY85");
@@ -736,7 +746,8 @@ public:
   soundInspector.onBack=[this]{if(!fileBusy&&!auditionBusy){setInspectorPage(InspectorPage::details);refresh();}};
   soundInspector.onDraft=[this]{if(!draft&&!fileBusy)startDraft(view.project());};
   soundInspector.onCopy=[this]{if(draft&&!fileBusy&&layerChosen())editAction(1);};
-  soundInspector.onAudition=[this]{if(!auditionBusy&&!fileBusy&&canAuditionNow()){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
+  performanceInspector.onModeProbe=[this]{if(canModeProbe(true)&&modeProbeAction)modeProbeAction(true);};
+  soundInspector.onAudition=[this]{if(canModeProbe(false)&&modeProbeAction){modeProbeAction(false);return;}if(!auditionBusy&&!fileBusy&&canAuditionNow()){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
   soundInspector.onSave=[this]{saveDraft();};
   soundInspector.onHistory=[this](bool redoAction){soundHistory(redoAction);};
   soundInspector.onLiveBegin=[this](const auto& raw,int index){return beginSoundDrag(raw,index);};

@@ -13,12 +13,12 @@ public:
   juce::String name,scope,detail;
   Bytes raw;
   int layer=-1;
-  bool ranges=false,enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false,canBackup=false,canReadStored=false,readStoredEnabled=false,readingStored=false;
+  bool canModeProbe=false,ranges=false,enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false,canBackup=false,canReadStored=false,readStoredEnabled=false,readingStored=false;
  };
 private:
  Context context;
  juce::Label title,scope,detail;
- HierarchyAction back{"Details"},enable{"Layer on"},makeDraft{"Edit local draft"},readStored{"Read from SY85"},backup{"Attach patch backup..."},save{"Save draft"},undo{"Undo"},redo{"Redo"};
+ HierarchyAction back{"Details"},enable{"Layer on"},makeDraft{"Edit local draft"},modeProbe{"Test live edit session"},readStored{"Read from SY85"},backup{"Attach patch backup..."},save{"Save draft"},undo{"Undo"},redo{"Redo"};
  std::array<juce::Label,7> labels;
  std::array<sy85::ui::FineSlider,7> sliders;
  std::array<Key,7> keys{};
@@ -29,7 +29,7 @@ private:
   l.setJustificationType(juce::Justification::centredLeft);
  }
 public:
- std::function<void()> onBack,onDraft,onSave;
+ std::function<void()> onBack,onDraft,onSave,onModeProbe;
  std::function<void(juce::Component&)> onBackup;
  std::function<void()> onReadStored;
  std::function<void(bool)> onHistory;
@@ -40,9 +40,10 @@ public:
   setWantsKeyboardFocus(true);
   style(title,20,true);style(scope,14,true);style(detail,13);detail.setJustificationType(juce::Justification::topLeft);
   for(auto* l:{&title,&scope,&detail})addAndMakeVisible(*l);
-  for(auto* b:{&back,&enable,&makeDraft,&readStored,&backup,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
+  for(auto* b:{&back,&enable,&makeDraft,&modeProbe,&readStored,&backup,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
   enable.setEmphasis(true);makeDraft.setEmphasis(true);backup.setEmphasis(true);
   backup.setTooltip("Attach a user-provided, memory-addressed SY85 backup. No MIDI writes.");
+  modeProbe.onClick=[this]{if(context.canModeProbe&&onModeProbe)onModeProbe();};
   readStored.setEmphasis(true);
   readStored.setTooltip("Read the selected internal patch address. No mode switch or memory write.");
   readStored.onClick=[this]{if(context.readStoredEnabled&&onReadStored)onReadStored();};
@@ -95,6 +96,7 @@ public:
   readStored.setVisible(context.canReadStored);readStored.setEnabled(context.readStoredEnabled);
   readStored.setButtonText(context.readingStored?"Reading from SY85...":"Read from SY85");
   backup.setVisible(context.canBackup);backup.setEnabled(context.canBackup&&!context.readingStored);
+  modeProbe.setVisible(context.canModeProbe);modeProbe.setEnabled(context.canModeProbe);
   makeDraft.setVisible(!context.draft&&context.canDraft);makeDraft.setEnabled(context.canDraft);save.setVisible(context.draft);save.setEnabled(context.canSave);
   undo.setVisible(context.live||context.draft);redo.setVisible(context.live||context.draft);undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
   for(size_t j=0;j<sliders.size();++j){
@@ -134,7 +136,7 @@ public:
   if(readStored.isVisible()){readStored.setBounds(r.removeFromTop(34).reduced(1,2));r.removeFromTop(4);}
   if(backup.isVisible()){backup.setBounds(r.removeFromTop(34).reduced(1,2));r.removeFromTop(4);}
   if(enable.isVisible()){enable.setBounds(r.removeFromTop(32).reduced(2));r.removeFromTop(5);}
-  auto bottom=r.removeFromBottom(34);(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
+  auto bottom=r.removeFromBottom(34);if(modeProbe.isVisible())modeProbe.setBounds(bottom.removeFromLeft(bottom.getWidth()/2).reduced(2));(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
   auto history=r.removeFromBottom(29);undo.setBounds(history.removeFromLeft(history.getWidth()/2).reduced(2));redo.setBounds(history.reduced(2));r.removeFromBottom(5);
   const int count=context.layer>=0?(context.ranges?4:5):7,rowHeight=std::clamp(r.getHeight()/count,26,38);
   for(size_t j=0;j<sliders.size();++j)if(sliders[j].isVisible()){

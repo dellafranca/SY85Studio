@@ -25,6 +25,7 @@
 #include "StudioLook.h"
 #include "DeviceWindow.h"
 #include "DependencyWindow.h"
+#include "StudioCore/GraphModeProbe.h"
 #include "StudioCore/PatchBackup.h"
 #include "StudioCore/ArrangementPlan.h"
 #include "StudioCore/LegacyProject.h"
@@ -52,7 +53,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.19";
+static constexpr char studioDisplayVersion[]="2.0-dev.20";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1615,6 +1616,124 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  std::optional<sy85::studio::PerformanceHistoryRequest> pendingGraphPerformanceHistory;
  std::optional<sy85::studio::TrackDrag> graphTrackDrag;
  std::optional<sy85::studio::TrackHistoryRequest> pendingGraphTrackHistory;
+ sy85::studio::GraphModeProbe graphModeProbe;
+ uint64_t graphModeProbeEpoch=0;
+ juce::MemoryBlock graphModeProbeState;
+ juce::MidiOutput* graphModeProbeOutput=nullptr;
+ bool graphModeProbeRoute()const{
+  return processor.standalone()&&graphModeProbeEpoch==processor.midiEpoch()&&
+   graphModeProbeOutput==output.get()&&hasInput()&&hasOutput()&&!processor.isNative();
+ }
+ bool graphModeProbeAuthority(){
+  if(!graphModeProbeRoute()||!showMulti||!multiLive.active()||!multiAuthority()||
+     processor.recallBusy()||processor.multiRecallOwned())return false;
+  juce::MemoryBlock current;processor.getStateInformation(current);
+  return current==graphModeProbeState;
+ }
+ bool graphModeProbeReady(){
+  return processor.standalone()&&graphIsVisible()&&showMulti&&nowMs()>=storedReadAfter&&graphBackupReady()&&graphTrackReady();
+ }
+ void startGraphModeProbe(bool instrument){
+  if(!graphModeProbeReady())return;
+  const auto capturedSlot=dependencyWindow->storedPatchTarget(instrument);
+  if(!capturedSlot)return;
+  const auto capturedVisit=dependencyWindow->storedReadVisit();
+  const auto capturedEpoch=processor.midiEpoch();
+  juce::MemoryBlock captured;processor.getStateInformation(captured);
+  // Ask the operator to stop playback and preserve any un-stored hardware
+  // edits before temporarily leaving Song. Only mode keys and read requests.
+  juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon,
+   "Test hardware edit session",
+   "Stop playback and save any important unsaved hardware edits first. The graph stays on this Song. Watch the SY85 LCD: it should enter "+
+    juce::String(instrument?"Performance":"Voice")+" mode for about five seconds, then return to the same Song. No patch or mixer data is written.",
+   "Start test","Cancel",this,juce::ModalCallbackFunction::create(
+    [safe=juce::Component::SafePointer<Editor>(this),instrument,capturedSlot,capturedVisit,capturedEpoch,captured](int result){
+    if(!safe||!result||!safe->graphModeProbeReady()||capturedEpoch!=safe->processor.midiEpoch()||
+       safe->dependencyWindow->storedPatchTarget(instrument)!=capturedSlot||safe->dependencyWindow->storedReadVisit()!=capturedVisit)return;
+    juce::MemoryBlock current;safe->processor.getStateInformation(current);if(current!=captured)return;
+    auto mixer=safe->processor.readMulti().raw;
+    if(!safe->graphModeProbe.begin(instrument,mixer,safe->nowMs()))return;
+    safe->stopDirectPreview();safe->processor.releaseTestNote();
+    safe->graphModeProbeEpoch=capturedEpoch;safe->graphModeProbeState=current;
+    safe->graphModeProbeOutput=safe->output.get();
+    safe->dependencyWindow->auditioning(true,"EDIT SESSION TEST | Verifying original Song. Watch the SY85 LCD.");
+    safe->append("Graph edit session test | Read-only mode excursion started");
+   }));
+ }
+ void tickGraphModeProbe(){
+  using P=sy85::studio::GraphModeProbe::Phase;
+  if(!graphModeProbeAuthority())graphModeProbe.fail("Connection or local Song changed");
+  if(processor.managedMidi()){
+   juce::MidiBuffer incoming;processor.drainSysEx(incoming);
+   for(const auto meta:incoming)handleIncomingMidiMessage(nullptr,meta.getMessage());
+  }
+  juce::StringArray copy;juce::Array<juce::MidiMessage> frames;
+  {juce::ScopedLock guard(lock);copy.swapWith(pending);frames.swapWith(received);}
+  for(auto& line:copy)append(line);
+  for(auto& m:frames){
+   if(!graphModeProbe.active())break;
+   auto b=std::span<const uint8_t>(m.getRawData(),size_t(m.getRawDataSize()));
+   if((b.size()==1&&(b[0]==0xfa||b[0]==0xfb))||
+      (b.size()==11&&b[0]==0xf0&&b[1]==0x43&&b[3]==0x29&&b[4]!=6)){
+    graphModeProbe.fail("Playback or hardware parameter change interrupted the session");break;
+   }
+   const auto prior=graphModeProbe.phase();
+   if(m.isSysEx()&&graphModeProbe.receive(b,nowMs())&&prior!=graphModeProbe.phase()){
+    if(graphModeProbe.phase()==P::hold){
+     auto message="EDIT SESSION TEST | "+juce::String(graphModeProbe.performance()?"Performance":"Voice")+" buffer received. Returning to Song in five seconds.";
+     dependencyWindow->auditioning(true,message);append(message);
+    }
+   }
+  }
+  graphModeProbe.tick(nowMs(),graphModeProbeAuthority(),
+   !processor.hasOutgoingMidi()&&!processor.bridgeConnection().hasPendingUiCommands(),[this](const auto& data){
+    bool sent=false;
+    if(processor.withMultiAuthority(graphModeProbeEpoch,[&]{
+     if(graphModeProbeAuthority())sent=sendMidi(juce::MidiMessage(data.data(),int(data.size())));
+    })&&sent){
+     append("TX graph edit session test | "+juce::String::toHexString(data.data(),int(data.size()),1).toUpperCase());return true;
+    }
+    return false;
+   });
+  if(graphModeProbe.active())return;
+  const bool verified=graphModeProbe.verified()&&graphModeProbeAuthority();
+  if(auto held=graphModeProbe.held();held&&graphModeProbeRoute()){
+   auto b=held==13?sy85::remoteSong(false):sy85::remotePatchMode(held==11,false);
+   sendMidi(juce::MidiMessage(b.data(),int(b.size())));
+  }
+  auto message=juce::String("Graph edit session test | ")+graphModeProbe.reason();
+  append(message);
+  dependencyWindow->auditioning(false,message);
+  graphModeProbeEpoch=0;graphModeProbeOutput=nullptr;graphModeProbeState.reset();
+  // Addressed readback proves the Song number and contents, but not the
+  // physical panel mode. Disarm live editing until the operator confirms.
+  const auto completedEpoch=processor.midiEpoch();
+  const auto originalMixer=processor.readMulti().raw;
+  disconnectMulti();
+  if(!verified){
+   multiQuarantine=nowMs()+3000;
+   message+=". Please return the physical SY85 to the original Song, then confirm and receive the mixer.";
+  }else{
+   readMixer=originalMixer; // exact mixer was just verified, no write required
+   multiQuarantine=0;
+  }
+  refreshMulti();refreshGraphSnapshot(true);updateGraphRead();
+  if(!verified){
+   juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Edit session test stopped",message);
+   return;
+  }
+  juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon,
+   "Confirm physical mode",
+   message+". Did the LCD show the requested Voice/Performance mode, then return to the original Song? Confirm only if you saw both. Otherwise the mixer stays offline.",
+   "Confirmed","Not confirmed",this,juce::ModalCallbackFunction::create(
+    [safe=juce::Component::SafePointer<Editor>(this),completedEpoch,originalMixer](int result){
+    if(!safe||!result||completedEpoch!=safe->processor.midiEpoch()||!safe->showMulti||
+       safe->processor.readMulti().raw!=originalMixer||safe->libraryBusy()||
+       !safe->hasInput()||!safe->hasOutput()||!sy85::multi::valid(originalMixer))return;
+    safe->multiPanel.selectSong(originalMixer[31]);safe->multiPanel.confirmReadback();
+    safe->requestMulti(originalMixer[31],sy85::multi::ReadIntent::receive);
+   }));
+ }
  sy85::studio::VoiceAudition workspaceAudition;
  uint64_t workspaceAuditionEpoch=0;
  int workspaceAuditionChannel=1;
@@ -2309,7 +2428,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
      ||processor.hasOutgoingMidi()||processor.bridgeConnection().hasPendingUiCommands()||!hasInput()||!hasOutput())return false;
   return hardwareBrowser.navigateShortcut(code==juce::KeyPress::leftKey?-1:1);
  }
- bool editBusy() const{return storedPatchRead.has_value()||workspaceAudition.active()||processor.recallBusy()||nowMs()<fxBulkUntil||deferredBrowse.active()||explicitMultiPending||infoStep>=0||previewLayer>=0||sdsActive()||multiDeadline||voiceDeadline||performanceDeadline||slotReadDue||pendingPfLoad||exitSequence.busy()||songModeSequence.busy()||songCatalog.active()||pendingBrowseSong>=0||setupProbeDeadline||nowMs()<readQuarantineUntil;}
+ bool editBusy() const{return graphModeProbe.active()||storedPatchRead.has_value()||workspaceAudition.active()||processor.recallBusy()||nowMs()<fxBulkUntil||deferredBrowse.active()||explicitMultiPending||infoStep>=0||previewLayer>=0||sdsActive()||multiDeadline||voiceDeadline||performanceDeadline||slotReadDue||pendingPfLoad||exitSequence.busy()||songModeSequence.busy()||songCatalog.active()||pendingBrowseSong>=0||setupProbeDeadline||nowMs()<readQuarantineUntil;}
  bool libraryBusy() const{return monitor.active()||editBusy();}
  bool browserBusy()const{return editBusy()||(monitor.active()&&!showPerformance);}
  void refreshLibrary(){librarian.setContext(!slotUnconfirmed&&(showPerformance?sy85::pf::validRaw(processor.readPerformance().raw):voice.getSize()==239),libraryBusy());hardwareBrowser.setContext(hasInput()&&hasOutput(),browserBusy(),libraryBusy());}
@@ -3255,6 +3374,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
  void transmit(){processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();processor.stopAudition();cancelExit();voiceDeadline=0;dirty=false;processor.disarmAutomation(true);pullVoice(); if(!hasOutput()||voice.getSize()!=239)return; try{auto b=sy85::editVoice({static_cast<const uint8_t*>(voice.getData()),voice.getSize()},static_cast<const uint8_t*>(voice.getData())[211]);if(sendMidi(juce::MidiMessage(b.data(),(int)b.size()))){processor.markHardwareReady(hasOutput());scheduleExit(sy85::RemoteExitSequence::Trigger::voiceSent);append("TX voice edit buffer queued; selected value "+juce::String((int)cutoff.getValue()));}}catch(const std::exception& e){append(e.what());}}
  void timerCallback() override {
+  if(graphModeProbe.active()){tickGraphModeProbe();return;}
   if(workspaceAudition.active()){tickWorkspaceAudition();return;}
   tickStoredRead();
   refreshGraphSnapshot();updateGraphRead();tickAutoStoredRead();
@@ -3800,6 +3920,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   [this](auto ticket,const auto& raw,auto key){return beginGraphTrackDrag(ticket,raw,key);},
   [this](auto key,int value,bool final){updateGraphTrackDrag(key,value,final);},
   [this](auto ticket,const auto& raw,bool redo){return graphTrackHistory(ticket,raw,redo);});
+ dependencyWindow->setModeProbe([this](bool instrument){startGraphModeProbe(instrument);},[this]{return graphModeProbeReady();});
  dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));},
   [this]{return processor.standalone()&&!showMulti&&!showPerformance;});
  addAndMakeVisible(patchActions);patchActions.setButtonText("Tools");patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Patch files and optional advanced tools. Select graph objects to edit.");

@@ -30,6 +30,7 @@ inline bool allowedBridgeTx(std::span<const uint8_t> b) noexcept {
    return false;
   }
   if(b[2]!=(0x10|device) || b.size()!=11) return false;
+  if(same(remotePatchMode(true,true,device))||same(remotePatchMode(true,false,device))||same(remotePatchMode(false,true,device))||same(remotePatchMode(false,false,device)))return true;
   if(same(remoteStop(false,device))||same(remoteStop(true,device))||same(remoteExit(false,device))||same(remoteExit(true,device))||same(remoteSong(false,device))||same(remoteSong(true,device))||same(remoteSongStep(true,true,device))||same(remoteSongStep(true,false,device))||same(remoteSongStep(false,true,device))||same(remoteSongStep(false,false,device)))return true;
   if(fx::isTypePacket(b,device)||fx::isRoutingPacket(b,device))return true;
   if(b[3]==0x29 && b[4]==0)return multi::parse(b,device).has_value();

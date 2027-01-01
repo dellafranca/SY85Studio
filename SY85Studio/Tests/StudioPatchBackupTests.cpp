@@ -4,6 +4,7 @@
 #include "StudioCore/PatchBackup.h"
 #include "StudioCore/GraphInspectorNavigation.h"
 #include "StudioCore/GraphStoredPatch.h"
+#include "StudioCore/GraphModeProbe.h"
 #include "StudioCore/PerformanceParameters.h"
 #include "StudioCore/TrackParameters.h"
 #include "BridgeSafety.h"
@@ -80,6 +81,45 @@ int main(int argc,char** argv){
  assert(sy85::validSessionVoice(voice));voice[30]=0;voice[31]=0;name(voice,"My Voice");
  auto live=voice;live[30]=127;name(live,"LiveEdit");
  auto pfStored=performance(0,0),pfLive=performance(127,0),mu=multi();
+ // Read-only physical mode excursion. Every outbound frame is checked
+ // byte-for-byte against the two remote keys and four read requests.
+ {
+  using P=GraphModeProbe::Phase;
+  auto ss=frame("SS",68,0,0);ss[37]=mu[31];m::checksum(ss);
+  auto wrongSS=ss;wrongSS[37]=0;m::checksum(wrongSS);
+  auto changedMU=mu;m::put(changedMU,0,2,101);m::checksum(changedMU);
+  for(bool perf:{false,true}){
+   for(int failure=0;failure<5;++failure){
+    GraphModeProbe probe;std::vector<Bytes> sent;
+    auto send=[&](const Bytes& b){assert(sy85::allowedBridgeTx(b));sent.push_back(b);return true;};
+    assert(probe.begin(perf,mu,100));
+    for(uint64_t now=100;now<20000&&probe.active();now+=100){
+     probe.tick(now,true,true,send);
+     switch(probe.phase()){
+      case P::preSetupReply:assert(probe.receive(failure==1?wrongSS:ss,now));break;
+      case P::preMixerReply:assert(probe.receive(failure==2?changedMU:mu,now));break;
+      case P::patchReply:
+       if(failure!=3)assert(probe.receive(perf?pfLive:live,now));break;
+      case P::postSetupReply:assert(probe.receive(ss,now));break;
+      case P::postMixerReply:assert(probe.receive(failure==4?changedMU:mu,now));break;
+      default:break;
+     }
+    }
+    assert(!probe.active()&&probe.verified()==(failure==0));
+    const std::vector<Bytes> expected{sy85::songsetup::request(),m::request(mu[31]),
+      sy85::remotePatchMode(perf,true),sy85::remotePatchMode(perf,false),
+      perf?pf::request():sy85::requestVoice(),sy85::remoteSong(true),sy85::remoteSong(false),
+      sy85::songsetup::request(),m::request(mu[31])};
+    assert(sent.size()==size_t(failure==1?1:failure==2?2:failure==3?5:9));
+    assert(std::equal(sent.begin(),sent.end(),expected.begin()));
+    assert(probe.switched()==(failure!=1&&failure!=2));
+    if(failure==0)assert(probe.buffer()==(perf?pfLive:live)&&!probe.held());
+   }
+  }
+  GraphModeProbe probe;assert(probe.begin(false,mu,100));
+  probe.tick(100,false,true,[](const Bytes&){assert(false);return true;});
+  assert(probe.phase()==P::failed&&!probe.switched());
+ }
  const dep::Slot voiceSlot{dep::Kind::voice,0,0},pfSlot{dep::Kind::performance,0,0};
  assert(dep::matchesStoredReply(voice,voiceSlot)&&dep::matchesStoredReply(pfStored,pfSlot));
  assert(!dep::matchesStoredReply(live,voiceSlot)&&!dep::addressedPatchFrame(live));

@@ -31,6 +31,12 @@ inline std::vector<uint8_t> remoteStop(bool pressed,uint8_t device=0){
  if(device>15)throw std::runtime_error("Invalid device");
  return {0xf0,0x43,uint8_t(0x10|device),0x29,0x06,0x00,0x00,0x04,0x00,uint8_t(pressed?0x7f:0),0xf7};
 }
+// Yamaha MIDI Data Format, Switch Remote table keys 11/12.
+// Only the two synthesis-mode keys, never STORE or any other switch.
+inline std::vector<uint8_t> remotePatchMode(bool performance,bool pressed,uint8_t device=0){
+ if(device>15)throw std::runtime_error("Invalid device");
+ return {0xf0,0x43,uint8_t(0x10|device),0x29,0x06,0x00,0x00,uint8_t(performance?11:12),0x00,uint8_t(pressed?0x7f:0),0xf7};
+}
 // MIDI Data Format, appended Switch Remote table: SW14 / SONG (13).
 // Mode key only: never selects a numbered Song or sends a Song bulk write.
 inline std::vector<uint8_t> remoteSong(bool pressed,uint8_t device=0){

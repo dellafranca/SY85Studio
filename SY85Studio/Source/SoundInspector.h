@@ -11,7 +11,7 @@ public:
   juce::String name,scope,detail;
   sy85::studio::Bytes raw;
   bool writable=false,draft=false,canDraft=false,canCopy=false,canAudition=false,canUndo=false,canRedo=false,canSave=false;
-  bool live=false,canBackup=false,canReadStored=false,readStoredEnabled=false,readingStored=false;
+  bool canModeProbe=false,live=false,canBackup=false,canReadStored=false,readStoredEnabled=false,readingStored=false;
  };
 private:
  Context context;
@@ -143,7 +143,8 @@ public:
   readStored.setVisible(context.canReadStored);readStored.setEnabled(context.readStoredEnabled);
   readStored.setButtonText(context.readingStored?"Reading from SY85...":"Read from SY85");
   backup.setVisible(context.canBackup);backup.setEnabled(context.canBackup&&!context.readingStored);
-  audition.setVisible(context.canAudition);audition.setEnabled(context.canAudition);
+  audition.setButtonText(context.canModeProbe?"Test live edit session":"Audition on SY85");
+  audition.setVisible(context.canAudition||context.canModeProbe);audition.setEnabled(context.canAudition||context.canModeProbe);
   groupLabel.setVisible(context.raw.size()==239);page.setVisible(context.raw.size()==239);page.setEnabled(context.raw.size()==239);refreshPage();
  }
  void notice(juce::String message){detail.setText(message,juce::dontSendNotification);detail.setTooltip(message);}
