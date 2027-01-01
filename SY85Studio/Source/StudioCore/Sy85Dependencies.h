@@ -2,6 +2,7 @@
 #include "AssetGraph.h"
 #include "../MultiDependencies.h"
 #include "../NativeVoice.h"
+#include "../PerformanceVoiceNames.h"
 
 namespace sy85::studio {
 namespace dep=sy85::multi::dependencies;
@@ -14,6 +15,12 @@ class Sy85Dependencies {
  std::string scope;
  std::map<dep::Slot,Id> sounds,instruments;
  std::map<std::array<uint8_t,3>,Id> presetWaves;
+ static std::string factoryHint(dep::Slot slot){
+  for(const auto& item:sy85::patches::factory)if(item.performance==(slot.kind==dep::Kind::performance)&&
+   item.drum==(slot.kind==dep::Kind::drum)&&item.bank==slot.bank&&item.program==slot.program)
+    return std::string(" | Factory reference: ")+item.name;
+  return {};
+ }
  static Bytes copy(std::span<const uint8_t> b){return {b.begin(),b.end()};}
  Origin source(std::string locator,std::span<const uint8_t> b,bool unresolved)const{
   if(!scope.empty())locator=scope+" | "+locator;
@@ -64,7 +71,7 @@ class Sy85Dependencies {
  std::span<const uint8_t> candidate(dep::Slot slot,std::string& label)const{
   label=dep::slotName(slot);
   auto it=index.records.find(slot);
-  if(it==index.records.end()){label+=" | Missing backup";return {};}
+  if(it==index.records.end()){label+=" | Missing backup"+factoryHint(slot);return {};}
   if(it->second.size()!=1){
    label+=" | Ambiguous backup ("+std::to_string(it->second.size())+" distinct records)";return {};
   }
@@ -96,7 +103,8 @@ class Sy85Dependencies {
    auto sound=sy85::pf::internalBank(raw,l)?
     slotSound({dep::Kind::voice,val(F::bank)-1,val(F::program)}):
     unresolvedSound("Unresolved layer "+std::string(1,char('A'+l))+" | bank bytes "+
-     std::to_string(raw[off])+":"+std::to_string(raw[off+1])+", program "+std::to_string(val(F::program)+1),
+     std::to_string(raw[off])+":"+std::to_string(raw[off+1])+", program "+std::to_string(val(F::program)+1)+
+     (sy85::pf::factoryReferenceBank(raw,l)?factoryHint({dep::Kind::voice,sy85::pf::directoryBank(raw,l),val(F::program)}):std::string{}),
      raw.subspan(off,sy85::pf::layerStride));
    i.layers[l]={sound,val(F::enabled)!=0,uint8_t(val(F::noteLow)),uint8_t(val(F::noteHigh)),
     uint8_t(val(F::velLow)),uint8_t(val(F::velHigh))};
@@ -114,7 +122,8 @@ class Sy85Dependencies {
   }else{
    auto s=slotSound(slot);
    Instrument i;i.layers[0]={s,true};
-   id=add(graph.find(s)->name,i,source("Single-sound instrument | "+dep::slotName(slot),{},incomplete(s)));
+   std::string label;candidate(slot,label);
+   id=add(graph.find(s)->name,i,source("Single-sound instrument | "+label,{},incomplete(s)));
   }
   instruments.emplace(slot,id);return id;
  }

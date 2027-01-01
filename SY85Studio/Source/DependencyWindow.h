@@ -2,6 +2,7 @@
 #include "StudioLook.h"
 #include "StudioCore/DependencyTree.h"
 #include "StudioCore/ArrangementPlan.h"
+#include "StudioCore/PatchBackup.h"
 #include "HierarchyPanel.h"
 
 // Standalone and plug-in share the primary, embedded graph workspace.
@@ -39,7 +40,8 @@ private:
   std::vector<sy85::studio::WorkspaceRoot> roots;
   std::optional<sy85::studio::WorkspaceRoot> pinned, nativeRoot;
   std::function<void()> onRefresh,onEditRoot;
-  HierarchyAction copy{"Copy report"}, hierarchyTab{"Hierarchy"}, treeTab{"Dependency tree"}, allocationTab{"Allocation preview"};
+  std::function<void(juce::Component&)> onBackup;
+  HierarchyAction backup{"Patch backup"}, copy{"Copy report"}, hierarchyTab{"Hierarchy"}, treeTab{"Dependency tree"}, allocationTab{"Allocation preview"};
   juce::TextEditor selection, allocationView;
   juce::TreeView tree;
   std::unique_ptr<Item> root;
@@ -64,6 +66,8 @@ private:
    allocationView.setColour(juce::TextEditor::textColourId,StudioLook::ink());
    allocationView.setText(allocationReport,false);
    for(auto* tab:{&hierarchyTab,&treeTab,&allocationTab})tab->setWantsKeyboardFocus(true);
+   backup.onClick=[this]{if(!hierarchy.hasDraft()&&onBackup)onBackup(backup);};
+   backup.setTooltip("Attach or manage your own memory-addressed patch backup. Offline dependency lookup only; no MIDI writes.");
    copy.onClick=[this]{
     juce::SystemClipboard::copyTextToClipboard(mode==View::allocation?allocationReport:mode==View::hierarchy?hierarchy.report():report);
    };
@@ -92,10 +96,10 @@ private:
    editRoot.onClick=[this]{
     if(!hierarchy.hasDraft()&&matchesNativeRoot()&&onEditRoot)onEditRoot();
    };
-   addAndMakeVisible(rootPicker);addAndMakeVisible(refreshSnapshot);addAndMakeVisible(editRoot);
-   addAndMakeVisible(heading);addAndMakeVisible(copy);addAndMakeVisible(hierarchyTab);addAndMakeVisible(treeTab);
+   addAndMakeVisible(rootPicker);addChildComponent(refreshSnapshot);addChildComponent(editRoot);
+   addAndMakeVisible(heading);addChildComponent(backup);addChildComponent(copy);addChildComponent(hierarchyTab);addChildComponent(treeTab);
    addChildComponent(selection);addChildComponent(tree);addChildComponent(allocationView);addChildComponent(hierarchy);
-   addChildComponent(allocationTab);allocationTab.setVisible(allocationReport.isNotEmpty());
+   addChildComponent(allocationTab);allocationTab.setVisible(false);
    hierarchy.onDraftChanged=[this](const sy85::studio::Project& p,bool draft){updateReports(p,draft);};
    updateReports(hierarchy.project(),false);
    show(View::hierarchy);
@@ -116,6 +120,7 @@ private:
    rootPicker.setSelectedId(selected,juce::dontSendNotification);
    rootPicker.setEnabled(hierarchy.canChooseRoot()&&!roots.empty());
    refreshSnapshot.setEnabled(!hierarchy.hasDraft());
+   backup.setEnabled(!hierarchy.hasDraft()&&bool(onBackup));
    const auto picked=sy85::studio::currentWorkspaceRoot(hierarchy.project());
    editRoot.setButtonText(picked&&picked->type==sy85::studio::WorkspaceRootType::arrangement?"Open mixer":
       picked&&picked->type==sy85::studio::WorkspaceRootType::sound?"Edit sound":"Edit instrument");
@@ -126,6 +131,13 @@ private:
   void updateReports(const sy85::studio::Project& p,bool draft){
    heading.setText(draft?"Offline draft — changes are local":p.active?"Local snapshot  |  Gold = selected path":"No snapshot — choose a patch or open a draft",juce::dontSendNotification);
    heading.setColour(juce::Label::textColourId,draft?StudioLook::accent():StudioLook::ink());
+   auto state=p.originalV1?sy85::decodeProjectState(*p.originalV1):std::optional<sy85::ProjectState>{};
+   auto stats=state?sy85::studio::patchBackupSummary(state->multiBackup):std::optional<sy85::studio::PatchBackupSummary>{};
+   backup.setButtonText(stats&&stats->records?"Backup ("+juce::String(int(stats->slots))+")":"Patch backup");
+   backup.setTooltip(stats&&stats->records?juce::String(int(stats->records))+" records, "+juce::String(int(stats->slots))+
+    " unique addresses, "+juce::String(int(stats->ambiguous))+" ambiguous. Archive candidates are not verified hardware contents.":
+    "Attach your SYNTH ALL / addressed VC/DR/PF backup to resolve graph dependencies without sending MIDI.");
+
    updateRootPicker();
    tree.setRootItem(nullptr);root.reset();
    if(auto row=sy85::studio::dependencyTree(p)){
@@ -140,7 +152,7 @@ private:
    allocationReport.clear();
    if(auto plan=sy85::studio::planArrangement(p,p.active))allocationReport=juce::String(sy85::studio::arrangementPlanText(*plan));
    allocationView.setText(allocationReport,false);
-   allocationTab.setVisible(allocationReport.isNotEmpty());
+   allocationTab.setVisible(false);
    show(mode);
   }
   bool setSnapshot(sy85::studio::Project p){
@@ -159,20 +171,16 @@ private:
    treeTab.setToggleState(mode==View::tree,juce::dontSendNotification);
    allocationTab.setToggleState(mode==View::allocation,juce::dontSendNotification);
    tree.setVisible(mode==View::tree);selection.setVisible(mode==View::tree);
+   if(mode==View::tree)heading.setText("Dependency report — Tools to return to graph",juce::dontSendNotification);
+   else if(mode==View::allocation)heading.setText("Allocation preview — Tools to return to graph",juce::dontSendNotification);
+   else heading.setText(hierarchy.draftActive()?"Offline draft — changes are local":hierarchy.project().active?"Local snapshot | Gold = selected path":"No snapshot",juce::dontSendNotification);
    allocationView.setVisible(mode==View::allocation);hierarchy.setVisible(mode==View::hierarchy);resized();
   }
   void resized()override{
    auto r=getLocalBounds().reduced(12);
    auto top=r.removeFromTop(34);
    rootPicker.setBounds(top.removeFromLeft(std::min(365,top.getWidth()/2)).reduced(0,2));
-   refreshSnapshot.setBounds(top.removeFromRight(92).reduced(2));
-   editRoot.setBounds(top.removeFromRight(136).reduced(2));
    heading.setBounds(top.reduced(8,0));
-   auto bottom=r.removeFromBottom(36);copy.setBounds(bottom.removeFromRight(std::min(165,bottom.getWidth()/3)).reduced(2));
-   const int count=allocationTab.isVisible()?3:2;
-   hierarchyTab.setBounds(bottom.removeFromLeft(bottom.getWidth()/count).reduced(2));
-   treeTab.setBounds(bottom.removeFromLeft(bottom.getWidth()/(count-1)).reduced(2));
-   if(allocationTab.isVisible())allocationTab.setBounds(bottom.reduced(2));
    hierarchy.setBounds(r);allocationView.setBounds(r);
    selection.setBounds(r.removeFromBottom(92).reduced(0,4));
    tree.setBounds(r);
@@ -190,13 +198,34 @@ public:
  ~DependencyWorkspace()override{viewport.setViewedComponent(nullptr,false);}
  void resized()override{
   viewport.setBounds(getLocalBounds());
-  const int height=std::max(620,getHeight());
+  const int height=std::max(650,getHeight());
   const int bar=height>getHeight()?viewport.getScrollBarThickness():0;
   panel.setSize(std::max(1,getWidth()-bar),height);
  }
  bool setSnapshot(sy85::studio::Project p){return !previewBusy&&!panel.rootPicker.isPopupActive()&&panel.setSnapshot(std::move(p));}
  void setRefresh(std::function<void()> action){panel.onRefresh=std::move(action);}
+ void setBackupAction(std::function<void(juce::Component&)> action){panel.onBackup=std::move(action);panel.updateRootPicker();}
  void setEditRoot(std::function<void()> action){panel.onEditRoot=std::move(action);panel.updateRootPicker();}
+ void addGraphActions(juce::PopupMenu& menu){
+  using V=View;
+  menu.addItem(100,"Hierarchy",true,panel.mode==V::hierarchy);
+  menu.addItem(101,"Dependency report",true,panel.mode==V::tree);
+  menu.addItem(102,"Allocation preview",panel.allocationReport.isNotEmpty(),panel.mode==V::allocation);
+  menu.addItem(103,"Copy current report",true);
+  menu.addItem(104,"Refresh local snapshot",!panel.hierarchy.hasDraft());
+  menu.addItem(105,panel.backup.getButtonText(),panel.backup.isEnabled());
+ }
+ bool handleGraphAction(int id,juce::Component& anchor){
+  if(id<100||id>105)return false;
+  if(id==100)panel.show(View::hierarchy);
+  else if(id==101)panel.show(View::tree);
+  else if(id==102)panel.show(View::allocation);
+  else if(id==103){if(panel.copy.onClick)panel.copy.onClick();}
+  else if(id==104){if(!panel.hierarchy.hasDraft()&&panel.onRefresh)panel.onRefresh();}
+  else if(id==105){if(!panel.hierarchy.hasDraft()&&panel.onBackup)panel.onBackup(anchor);}
+  return true;
+ }
+ void setWaveStage(std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int)> action){panel.hierarchy.onWaveStage=std::move(action);}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
  bool graphHistory(bool redo){return panel.hierarchy.graphHistory(redo);}
  bool liveSoundGestureContext()const{return panel.hierarchy.liveSoundGestureContext();}

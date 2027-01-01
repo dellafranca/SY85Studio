@@ -13,7 +13,7 @@ public:
   juce::String name,scope,detail;
   Bytes raw;
   int layer=-1;
-  bool enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false;
+  bool ranges=false,enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false;
  };
 private:
  Context context;
@@ -88,22 +88,24 @@ public:
   makeDraft.setVisible(!context.draft);makeDraft.setEnabled(context.canDraft);save.setVisible(context.draft);save.setEnabled(context.canSave);
   undo.setVisible(context.live||context.draft);redo.setVisible(context.live||context.draft);undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
   for(size_t j=0;j<sliders.size();++j){
-   const bool visible=valid&&(!layer||j<std::size(performanceLayerControls));
+   const bool visible=valid&&(!layer||j<(context.ranges?std::size(performanceRangeControls):std::size(performanceLayerControls)));
    labels[j].setVisible(visible);sliders[j].setVisible(visible);if(!visible)continue;
-   const Key key{context.layer,layer?int(performanceLayerControls[j]):performanceCommonControls[j]};
-   keys[j]=key;auto spec=performanceMixSpec(key);if(!spec)continue;
+   const Key key{context.layer,layer?int(context.ranges?performanceRangeControls[j]:performanceLayerControls[j]):performanceCommonControls[j]};
+   keys[j]=key;auto spec=performanceMixBounds(context.raw,key);if(!spec)continue;
    const int value=performanceMixValue(context.raw,key);
-   auto& s=sliders[j];labels[j].setText(spec->name,juce::dontSendNotification);s.setRange(spec->min,spec->max,1);
+   auto& s=sliders[j];labels[j].setText(spec->name,juce::dontSendNotification);s.setRange(spec->min,std::max(spec->min+1,spec->max),1);
    const bool pan=layer&&key.index==int(sy85::pf::Field::pan);
-   s.textFromValueFunction=[pan](double v){return juce::String(sy85::ui::formatValue(pan?sy85::ui::MusicalValue::pan:sy85::ui::MusicalValue::number,int(v)));};
-   s.valueFromTextFunction=[pan,min=spec->min,max=spec->max,&s](const juce::String& text){
-    auto n=sy85::ui::parseValue(pan?sy85::ui::MusicalValue::pan:sy85::ui::MusicalValue::number,text.toStdString(),min,max);
+   const auto kind=pan?sy85::ui::MusicalValue::pan:
+    performanceRange(key)&&(key.index==int(sy85::pf::Field::noteLow)||key.index==int(sy85::pf::Field::noteHigh))?sy85::ui::MusicalValue::note:sy85::ui::MusicalValue::number;
+   s.textFromValueFunction=[kind](double v){return juce::String(sy85::ui::formatValue(kind,int(v)));};
+   s.valueFromTextFunction=[kind,min=spec->min,max=spec->max,&s](const juce::String& text){
+    auto n=sy85::ui::parseValue(kind,text.toStdString(),min,max);
     return n?double(*n):s.getValue();
    };
    s.setDoubleClickReturnValue(pan,0);
    s.setValue(value,juce::dontSendNotification);s.updateText();s.setChangeNotificationOnlyOnRelease(!context.live);
    const int probe=value==spec->max?spec->min:spec->max;
-   const bool mapped=value>=spec->min&&value<=spec->max&&performanceMixEdit(context.raw,key,probe).has_value();
+   const bool mapped=spec->min<spec->max&&value>=spec->min&&value<=spec->max&&performanceMixEdit(context.raw,key,probe).has_value();
    s.setEnabled(context.writable&&(!layer||context.enabled)&&mapped);
    s.setTooltip(juce::String(spec->name)+(!mapped?" - preserved native encoding is not live-editable":
     pan?" - L31 to R31, C centre. Stereo FX and other layers may mask audible pan.":
@@ -117,12 +119,12 @@ public:
  }
  void resized()override{
   auto r=getLocalBounds().reduced(12,10);auto top=r.removeFromTop(30);
-  back.setBounds(top.removeFromRight(80).reduced(2));title.setBounds(top.reduced(0,2));
+  back.setVisible(false);title.setBounds(top.reduced(0,2));
   scope.setBounds(r.removeFromTop(22));detail.setBounds(r.removeFromTop(54));r.removeFromTop(4);
   if(enable.isVisible()){enable.setBounds(r.removeFromTop(32).reduced(2));r.removeFromTop(5);}
   auto bottom=r.removeFromBottom(34);(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
   auto history=r.removeFromBottom(29);undo.setBounds(history.removeFromLeft(history.getWidth()/2).reduced(2));redo.setBounds(history.reduced(2));r.removeFromBottom(5);
-  const int count=context.layer>=0?5:7,rowHeight=std::clamp(r.getHeight()/count,26,38);
+  const int count=context.layer>=0?(context.ranges?4:5):7,rowHeight=std::clamp(r.getHeight()/count,26,38);
   for(size_t j=0;j<sliders.size();++j)if(sliders[j].isVisible()){
    auto row=r.removeFromTop(rowHeight);labels[j].setBounds(row.removeFromLeft(std::min(151,row.getWidth()*46/100)).reduced(1,2));
    sliders[j].setBounds(row.reduced(2));

@@ -135,7 +135,7 @@ public:
  }
  void resized()override{
   auto r=getLocalBounds().reduced(12,10);
-  auto top=r.removeFromTop(30);back.setBounds(top.removeFromRight(80).reduced(2));title.setBounds(top.reduced(0,2));
+  auto top=r.removeFromTop(30);back.setVisible(false);title.setBounds(top.reduced(0,2));
   scope.setBounds(r.removeFromTop(22));detail.setBounds(r.removeFromTop(46));r.removeFromTop(4);
   page.setBounds(r.removeFromTop(30));r.removeFromTop(6);
   auto bottom=r.removeFromBottom(34);

@@ -12,6 +12,13 @@ struct PerformanceParameter {
 inline constexpr int performanceCommonControls[]={0,4,5,6,7,8,9};
 inline constexpr sy85::pf::Field performanceLayerControls[]={
  sy85::pf::Field::volume,sy85::pf::Field::pan,sy85::pf::Field::detune,sy85::pf::Field::shift,sy85::pf::Field::send};
+inline constexpr sy85::pf::Field performanceRangeControls[]={
+ sy85::pf::Field::noteLow,sy85::pf::Field::noteHigh,sy85::pf::Field::velLow,sy85::pf::Field::velHigh};
+inline constexpr bool performanceRange(PerformanceParameter key){
+ if(key.layer<0||key.layer>=4)return false;
+ for(auto f:performanceRangeControls)if(key.index==int(f))return true;
+ return false;
+}
 inline constexpr bool performanceSwitch(PerformanceParameter key){
  return key.layer>=0&&key.layer<4&&key.index==int(sy85::pf::Field::enabled);
 }
@@ -25,6 +32,7 @@ inline std::optional<MixSpec> performanceMixSpec(PerformanceParameter key){
   for(auto field:performanceLayerControls)if(key.index==int(field)){
    const auto& s=sy85::pf::spec(field);return MixSpec{s.name,s.min,s.max};
   }
+  if(performanceRange(key)){const auto& s=sy85::pf::spec(sy85::pf::Field(key.index));return MixSpec{s.name,s.min,s.max};}
   if(performanceSwitch(key))return MixSpec{"Layer enabled",0,1};
  }
  return {};
@@ -33,8 +41,23 @@ inline int performanceMixValue(std::span<const uint8_t> raw,PerformanceParameter
  if(!performanceMixSpec(key)||!sy85::pf::layout(raw))throw std::invalid_argument("Invalid Performance mix field");
  return key.layer==-1?raw[sy85::pf::common[key.index].offset]:sy85::pf::value(raw,key.layer,sy85::pf::Field(key.index));
 }
+inline std::optional<MixSpec> performanceMixBounds(std::span<const uint8_t> raw,PerformanceParameter key){
+ auto result=performanceMixSpec(key);if(!result||!sy85::pf::layout(raw))return {};
+ using F=sy85::pf::Field;
+ if(performanceRange(key)){
+  const auto v=[&](F f){return sy85::pf::value(raw,key.layer,f);};
+  switch(F(key.index)){
+   case F::noteLow:result->max=v(F::noteHigh);break;
+   case F::noteHigh:result->min=v(F::noteLow);break;
+   case F::velLow:result->max=v(F::velHigh);break;
+   case F::velHigh:result->min=v(F::velLow);break;
+   default:break;
+  }
+ }
+ return result;
+}
 inline std::optional<Bytes> performanceMixEdit(std::span<const uint8_t> raw,PerformanceParameter key,int value){
- const auto spec=performanceMixSpec(key);
+ const auto spec=performanceMixBounds(raw,key);
  if(!spec||!sy85::pf::layout(raw)||value<spec->min||value>spec->max)return {};
  try{
   auto next=key.layer==-1?sy85::pf::changeCommon(raw,size_t(key.index),value):

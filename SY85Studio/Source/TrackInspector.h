@@ -125,7 +125,7 @@ public:
  }
  void resized()override{
   auto r=getLocalBounds().reduced(12,10);auto top=r.removeFromTop(30);
-  back.setBounds(top.removeFromRight(80).reduced(2));title.setBounds(top.reduced(0,2));scope.setBounds(r.removeFromTop(22));
+  back.setVisible(false);title.setBounds(top.reduced(0,2));scope.setBounds(r.removeFromTop(22));
   detail.setBounds(r.removeFromTop(context.track>=0?56:42));
   auto bottom=r.removeFromBottom(34);(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
   auto h=r.removeFromBottom(29);undo.setBounds(h.removeFromLeft(h.getWidth()/2).reduced(2));redo.setBounds(h.reduced(2));

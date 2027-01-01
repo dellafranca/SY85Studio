@@ -47,7 +47,7 @@ template<size_t N> constexpr std::array<Rect,N> grid(Rect r,int columns,int gap=
 struct WorkspaceLayout {
  Rect canvas,sidebar;
  std::array<Rect,laneCount> lanes,labels,contents;
- Rect arrangement,instrument,sound,waveform,sample,zones;
+ Rect arrangement,trackHeading,instrument,sound,waveform,sample,zones,inspectorNavigation;
  std::array<Rect,16> tracks;
  std::array<Rect,4> layers;
  Rect selectedHeading,selectedTitle,context,details,audition,assignHeading,search,targets,assign,detach,enable,draftHeading,
@@ -56,11 +56,11 @@ struct WorkspaceLayout {
 // Geometry is shared with native JUCE bounds and portable regression tests.
 // Five visual lanes; Voice/Performance omit both Multi-only tiers.
 // The Sound lane contains three selectable cards, with a zone picker when mapped.
-inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool editing,bool hasZones,bool auditionVisible=false){
+inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool editing,bool hasZones,bool auditionVisible=false,bool contextualNavigation=false){
  WorkspaceLayout l;Rect available=inset({0,0,std::max(0,width),std::max(0,height)},2,2);
  const int sideWidth=std::min(std::max(0,available.w-164),std::clamp(available.w*33/100,272,400));
  l.sidebar=takeRight(available,sideWidth,12);l.canvas=available;
- const int first=arrangement?0:2;
+ const int first=arrangement?1:2; // Arrangement occupies the left of the Tracks lane.
  auto rows=l.canvas;
  const int gap=std::clamp(rows.h/27,12,23); // visible inter-tier wiring gutters
  const int labelWidth=std::clamp(rows.w/6,96,118);
@@ -79,7 +79,12 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
   l.labels[size_t(i)]=takeLeft(inside,labelWidth,6);l.contents[size_t(i)]=inside;
  }
  auto content=[&](Tier t){return l.contents[size_t(t)];};
- l.arrangement=content(Tier::arrangement);l.instrument=content(Tier::instrument);
+ l.instrument=content(Tier::instrument);
+ if(arrangement){
+  l.arrangement=l.labels[size_t(Tier::track)];
+  auto& trackContent=l.contents[size_t(Tier::track)];
+  l.trackHeading=takeTop(trackContent,18,10); // header and visible routing gutter
+ }
  auto soundGroup=content(Tier::sound);
  if(hasZones)l.zones=takeBottom(soundGroup,25,4);
  auto cards=grid<3>(soundGroup,stackSound?1:3,22,15);
@@ -89,6 +94,7 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  // Inspector, contextual assignment and document commands occupy distinct,
  // non-overlapping groups. Full report remains a separate clipboard action.
  auto side=inset(l.sidebar,11,9);
+ if(contextualNavigation)l.inspectorNavigation=takeTop(side,30,5);
  l.selectedHeading=takeTop(side,19,3);l.selectedTitle=takeTop(side,28,2);
  l.context=takeTop(side,23,6);
  if(auditionVisible)l.audition=takeTop(side,28,5);
@@ -131,6 +137,13 @@ inline Connector downConnector(Rect from,Rect to,Rect fromLane,Rect toLane,Rect 
  p.push_back({tx,to.y});
  return p;
 }
+// A compact Song/Arrangement card feeds the channel strips on its right.
+// Approach both rows of strips via the same clear left-hand routing rail.
+inline Connector arrangementConnector(Rect root,Rect track,Rect content){
+ if(root.empty()||track.empty()||content.empty()||root.right()>=track.x)return {};
+ const int rail=content.x-3, bus=track.y-5, y=root.y+root.h/2;
+ return {{root.right(),y},{rail,y},{rail,bus},{track.x+track.w/2,bus},{track.x+track.w/2,track.y}};
+}
 inline Connector soundConnector(Rect from,Rect to){
  if(from.empty()||to.empty())return {};
  if(from.right()<=to.x)return {{from.right(),from.y+from.h/2},{to.x,to.y+to.h/2}};
@@ -140,6 +153,14 @@ inline Connector soundConnector(Rect from,Rect to){
 inline std::string shortName(const HierarchyView& view,Id id,std::string fallback="Unassigned"){
  auto* n=view.node(id);if(!n)return fallback;
  auto name=n->name;
+ // Factory directory names are useful hints, not claims about a user's
+ // overwritten internal slot or about the contents of an opaque alias.
+ constexpr std::string_view marker=" | Factory reference: ";
+ if(n->origin.unresolved)if(auto pos=n->origin.locator.find(marker);pos!=std::string::npos){
+  auto hint=n->origin.locator.substr(pos+marker.size());
+  if(auto end=hint.find(" | ");end!=std::string::npos)hint.resize(end);
+  return hint+" (factory)"+(name.ends_with(" (independent)")?" (independent)":"");
+ }
  // Separate provenance/status from the musical name without changing
  // source metadata (full caption remains in tooltip and report).
  if(name.starts_with("Unresolved layer "))return "Unresolved voice";
@@ -157,6 +178,10 @@ inline std::string shortName(const HierarchyView& view,Id id,std::string fallbac
 }
 inline std::string assetStatus(const HierarchyView& view,Id id,std::string fallback="Unavailable"){
  const auto* n=view.node(id);if(!n)return fallback;
+ if(n->origin.unresolved&&n->origin.locator.find(" | Factory reference: ")!=std::string::npos)
+  return "Factory name only - unverified";
+ if(n->origin.locator.find(" | Archived candidate")!=std::string::npos)
+  return n->origin.unresolved?"Archived candidate - dependencies incomplete":"Archived candidate - unverified";
  if(n->origin.unresolved){
   if(n->origin.locator.find("Missing backup")!=std::string::npos)return "Missing backup";
   if(n->origin.locator.find("Ambiguous")!=std::string::npos)return "Ambiguous source";

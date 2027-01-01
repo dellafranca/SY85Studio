@@ -75,12 +75,15 @@ inline bool soundShared(const Graph& graph,Id sound){
 }
 // A cached Voice root is a candidate for live editing, never a nested
 // Voice, archived bank record, unresolved placeholder or draft.
-inline bool nativeSoundRoot(const HierarchyView& view){
+inline bool nativeSoundAssetRoot(const HierarchyView& view){
  auto branch=view.branch();auto selection=view.selection();
  auto* root=view.node(branch.root);auto* sound=view.node(branch.sound);
- return selection.focus==Focus::sound&&selection.layer==0&&!branch.track&&branch.root==branch.instrument&&
+ return selection.layer==0&&!branch.track&&branch.root==branch.instrument&&
   root&&root->origin.locator=="v1 Voice instrument"&&sound&&sound->origin.locator=="v1 Voice snapshot | not an addressed backup"&&
   soundParameterSource(view.project().graph,branch.sound)!=nullptr;
+}
+inline bool nativeSoundRoot(const HierarchyView& view){
+ return view.selection().focus==Focus::sound&&nativeSoundAssetRoot(view);
 }
 struct SoundEditTicket {
  uint64_t epoch=0,generation=0;

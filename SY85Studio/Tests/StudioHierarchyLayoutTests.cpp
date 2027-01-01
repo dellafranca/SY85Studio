@@ -26,7 +26,7 @@ int main(){
   assert(inside({0,0,w,h},l.canvas)&&inside({0,0,w,h},l.sidebar)&&!intersects(l.canvas,l.sidebar));
   assert(l.sidebar.w>=272);
   noOverlap(l.canvas,l.lanes);
-  int first=multi?0:2;
+  int first=multi?1:2;
   for(int i=0;i<int(laneCount);++i){
    assert(l.lanes[i].empty()==(i<first));
    if(i<first)continue;
@@ -73,7 +73,9 @@ int main(){
   const auto content=[&](Tier t){return l.contents[size_t(t)];};
   if(multi){
    for(auto t:l.tracks){
-    auto route=downConnector(l.arrangement,t,lane(Tier::arrangement),lane(Tier::track),content(Tier::track));
+    auto route=arrangementConnector(l.arrangement,t,content(Tier::track));
+    assert(l.arrangement.right()<t.x&&inside(lane(Tier::track),l.arrangement));
+    checkRoute(route,std::array{l.arrangement});
     checkRoute(route,l.tracks);
     checkRoute(downConnector(t,l.instrument,lane(Tier::track),lane(Tier::instrument),content(Tier::instrument)),l.tracks);
    }
@@ -102,7 +104,10 @@ int main(){
    assert(!l.edit.empty()&&!l.open.empty()&&l.targets.empty()&&l.undo.empty());
   }
  }
- // Seven distinct colours for the five tiers and their sub-cards, with at least 4.5:1 contrast
+ auto compact=workspace(1100,650,true,false,false,false,true);
+ assert(!compact.inspectorNavigation.empty()&&!intersects(compact.inspectorNavigation,compact.selectedHeading));
+ assert(compact.lanes[size_t(Tier::arrangement)].empty());
+ // Seven distinct colours for the four visual lanes and their sub-cards, with at least 4.5:1 contrast
  // against the dark lane base (worst-case slightly lighter background).
  std::set<uint32_t> colours;
  for(auto style:styles){assert(colours.insert(style.colour).second);assert((lum(style.colour)+.05)/(lum(0xff29323a)+.05)>=4.5);}

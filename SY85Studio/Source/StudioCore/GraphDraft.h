@@ -207,6 +207,15 @@ public:
     auto& layer=revised.layers[size_t(key.layer)];
     if(value&&!layer.sound)return fail("Assign a Sound before enabling.");
     layer.enabled=value!=0;
+   }else if(performanceRange(key)){
+    auto& layer=revised.layers[size_t(key.layer)];using F=sy85::pf::Field;
+    switch(F(key.index)){
+     case F::noteLow:layer.low=uint8_t(value);break;
+     case F::noteHigh:layer.high=uint8_t(value);break;
+     case F::velLow:layer.velocityLow=uint8_t(value);break;
+     case F::velHigh:layer.velocityHigh=uint8_t(value);break;
+     default:break;
+    }
    }
    if(*next==*raw&&revised==*inst)return fail("No change.");
    auto origin=node->origin;origin.native=std::move(*next);

@@ -117,6 +117,16 @@ int main(){
  assert(d.undo(d.generation())&&d.project().graph.find(inst)->origin.native==*l);
  assert(d.undo(d.generation())&&d.project().graph.find(inst)->origin.native==raw);
  assert(d.redo(d.generation())&&d.project().graph.find(inst)->origin.native==*l);
+ // Graph range pages use the same existing live stream and enforce ordered
+ // endpoints. Draft typed ranges and preserved wire bytes agree after undo.
+ PerformanceParameter low{0,int(pf::Field::noteLow)},high{0,int(pf::Field::noteHigh)};
+ auto limited=performanceMixEdit(raw,low,60);assert(limited&&pf::liveDifference(raw,*limited));
+ assert(performanceMixBounds(*limited,high)->min==60&&!performanceMixEdit(*limited,high,59));
+ auto split=performanceMixEdit(*limited,high,60);assert(split&&pf::liveDifference(*limited,*split));
+ GraphDraft rangeDraft(*p);
+ assert(rangeDraft.editPerformanceParameter(inst,rev,low,60,rangeDraft.generation()));
+ assert(rangeDraft.project().graph.get<Instrument>(inst)->layers[0].low==60);
+ assert(rangeDraft.undo(rangeDraft.generation())&&rangeDraft.project().graph.get<Instrument>(inst)->layers[0].low==0);
  Project many=*p;Arrangement a;a.tracks[0]={inst,true,1,127};a.tracks[1]={inst,false,2,100};
  many.active=*many.graph.add("Arrangement",a);
  assert(!nativePerformanceRoot(HierarchyView(many)));

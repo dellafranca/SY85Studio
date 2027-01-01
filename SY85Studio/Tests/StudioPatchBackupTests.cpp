@@ -1,0 +1,99 @@
+#include "StudioCore/LegacyProject.h"
+#include "StudioCore/HierarchyPresentation.h"
+#include "StudioCore/PatchBackup.h"
+#include "StudioCore/GraphInspectorNavigation.h"
+#include "StudioCore/PerformanceParameters.h"
+#include "StudioCore/TrackParameters.h"
+#include "BridgeSafety.h"
+#include <cassert>
+#include <fstream>
+#include <iterator>
+using namespace sy85::studio;
+using namespace sy85::studio::presentation;
+namespace m=sy85::multi;
+namespace pf=sy85::pf;
+static Bytes frame(std::string kind,int size,int bank,int slot){
+ Bytes b(size);b[0]=0xf0;b[1]=0x43;b[3]=0x7a;b[4]=(size-8)/128;b[5]=(size-8)%128;
+ std::string h="LM  0065"+kind;std::copy(h.begin(),h.end(),b.begin()+6);b[30]=uint8_t(bank);b[31]=uint8_t(slot);b.back()=0xf7;
+ m::checksum(b);return b;
+}
+static void name(Bytes& raw,std::string text){std::fill(raw.begin()+105,raw.begin()+113,' ');std::copy(text.begin(),text.end(),raw.begin()+105);m::checksum(raw);}
+static Bytes performance(int bank,int slot){
+ auto b=frame("PF",pf::wireSize,bank,slot);name(b,"My Combo");
+ for(int l=0;l<4;++l){auto i=pf::layerOffset(l);b[i+2]=uint8_t(l<2);b[i+4]=90;b[i+6]=64;b[i+7]=32;b[i+12]=0;b[i+13]=127;b[i+14]=1;b[i+15]=127;}
+ b[pf::layerOffset(1)+1]=0x10; // factory-reference alias: never resolve as internal
+ m::checksum(b);assert(pf::layout(b));return b;
+}
+static Bytes multi(){
+ auto b=frame("MU",m::wireSize,0,1);name(b,"My Song");
+ for(int i=0;i<16;++i){m::put(b,i,1,i==1?0x80:i==0?0xc0:0x40);m::put(b,i,2,100);m::put(b,i,3,64);m::put(b,i,4,64);m::put(b,i,5,32);}
+ m::checksum(b);assert(m::valid(b));return b;
+}
+static void add(Bytes& a,const Bytes& b){a.insert(a.end(),b.begin(),b.end());}
+int main(int argc,char** argv){
+ assert(argc==2);std::ifstream f(argv[1],std::ios::binary);Bytes voice((std::istreambuf_iterator<char>(f)),{});
+ assert(sy85::validSessionVoice(voice));voice[30]=0;voice[31]=0;name(voice,"My Voice");
+ auto live=voice;live[30]=127;name(live,"LiveEdit");
+ auto pfStored=performance(0,0),pfLive=performance(127,0),mu=multi();
+ Bytes backup;add(backup,voice);add(backup,pfStored);add(backup,voice);
+ auto summary=patchBackupSummary(backup);assert(summary&&summary->records==3&&summary->slots==2&&summary->ambiguous==0);
+ assert(!sy85::allowedBridgeTx(backup));assert(!dep::importBackup(live));
+ for(int mode=0;mode<3;++mode){
+  auto before=sy85::encodeProjectState(true,live,pfLive,mode==1,mu,mode==2);
+  assert(mayReplacePatchBackup(before,before,backup,true,false));
+  assert(!mayReplacePatchBackup(before,before,backup,false,false));
+  assert(!mayReplacePatchBackup(before,before,backup,true,true));
+  assert(!mayReplacePatchBackup(before,before,live,true,false));
+  auto after=sy85::encodeProjectState(true,live,pfLive,mode==1,mu,mode==2,backup);
+  assert(!mayReplacePatchBackup(before,after,backup,true,false));
+  auto state=sy85::decodeProjectState(after);assert(state&&state->voice==live&&state->performance==pfLive&&state->multi==mu&&state->multiBackup==backup);
+  assert(state->performanceActive==(mode==1)&&state->multiActive==(mode==2));
+  auto prior=preserveLegacyProject(before),p=preserveLegacyProject(after);assert(prior&&p);
+  if(mode==1){
+   HierarchyView unresolved(*prior);assert(unresolved.selectLayer(0));
+   auto b=unresolved.branch();auto* missing=unresolved.node(b.sound);assert(missing&&missing->origin.unresolved&&missing->origin.native.empty());
+   assert(shortName(unresolved,b.sound).find("(factory)")!=std::string::npos);
+   assert(assetStatus(unresolved,b.sound)=="Factory name only - unverified");
+   HierarchyView v(*p);assert(nativePerformanceRoot(v)&&v.selectLayer(0));
+   auto layer=v.branch();assert(v.name(layer.sound)=="My Voice");
+   assert(v.node(layer.sound)->origin.native==voice&&!v.node(layer.sound)->origin.unresolved);
+   assert(assetStatus(v,layer.sound)=="Archived candidate - unverified");
+   assert(v.selectLayer(1));auto alias=v.branch().sound;
+   assert(v.node(alias)->origin.unresolved&&v.node(alias)->origin.native.size()==pf::layerStride);
+   assert(shortName(v,alias).find("(factory)")!=std::string::npos&&v.node(alias)->origin.native!=voice);
+  }
+  if(mode==2){
+   HierarchyView unresolved(*prior);assert(unresolved.selectTrack(0));
+   assert(shortName(unresolved,unresolved.branch().instrument).find("(factory)")!=std::string::npos);
+   HierarchyView v(*p);assert(nativeMultiRoot(v)&&v.selectTrack(0)&&v.name(v.branch().instrument)=="My Voice");
+   assert(v.selectTrack(1)&&v.name(v.branch().instrument)=="My Combo");
+   assert(v.selectLayer(0)&&v.name(v.branch().sound)=="My Voice");
+  }
+  if(mode==0){HierarchyView v(*p);assert(v.name(v.branch().sound)=="LiveEdit");}
+  assert(mayReplacePatchBackup(after,after,{},true,false)); // remove metadata only
+ }
+ auto conflict=voice;name(conflict,"Other");add(backup,conflict);
+ summary=patchBackupSummary(backup);assert(summary&&summary->records==4&&summary->slots==2&&summary->ambiguous==1);
+ auto p=preserveLegacyProject(sy85::encodeProjectState(true,live,pfLive,true,{},false,backup));assert(p);
+ HierarchyView v(*p);assert(v.selectLayer(0));auto s=v.branch().sound;
+ assert(v.node(s)->origin.native.empty()&&assetStatus(v,s)=="Ambiguous source");
+ assert(shortName(v,s).find("(factory)")==std::string::npos);
+ // Navigation offers capabilities, never hardware authority. A native Voice
+ // can show waveform controls, while the same archived/nested Sound cannot
+ // acquire the live Voice ticket solely by selecting its page.
+ {
+  Project context;auto sound=*context.graph.add("Voice",Sound{});
+  Instrument i;i.layers[0]={sound,true};
+  auto inst=*context.graph.add("Performance",i,{"SY85","Performance | Missing backup",{},true});
+  Arrangement a;a.tracks[0]={inst,true,1,100};context.active=*context.graph.add("Arrangement",a);
+  HierarchyView nav(context);
+  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::details}));
+  assert(nav.selectTrack(0));
+  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::instrument,InspectorPage::details}));
+  assert(nav.selectLayer(0));
+  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::layer,InspectorPage::ranges,InspectorPage::sound,InspectorPage::waveform,InspectorPage::details}));
+  nav.focus(Focus::waveform);
+  assert(!nativeSoundRoot(nav)&&!nativeSoundAssetRoot(nav)&&!nativePerformanceRoot(nav));
+  assert(nav.project()==context);
+ }
+}
