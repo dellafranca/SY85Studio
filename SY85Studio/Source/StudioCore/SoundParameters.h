@@ -38,6 +38,22 @@ inline std::optional<Bytes> soundParameterEdit(std::span<const uint8_t> before,i
  try{sy85::updateParameter(after,p,value);}catch(...){return {};}
  return after;
 }
+// A history target can be reproduced by a parameter message only when the
+// complete target (including checksum) is exactly one reversible mapped
+// Voice parameter change. Everything else retains the existing bulk path.
+struct SoundHistoryParameter {int index,value;};
+inline std::optional<SoundHistoryParameter> soundHistoryParameter(std::span<const uint8_t> before,std::span<const uint8_t> target){
+ if(!sy85::validSessionVoice(before)||!sy85::validSessionVoice(target)||before[2]>=16||target[2]>=16)return {};
+ for(size_t i=0;i<std::size(sy85::parameters);++i){
+  if(!soundParameterAllowed(int(i)))continue;
+  const auto& p=sy85::parameters[i];const int old=before[p.offset],value=target[p.offset];
+  if(old==value||old<p.minimum||old>p.maximum||value<p.minimum||value>p.maximum)continue;
+  const auto candidate=soundParameterEdit(before,int(i),value);
+  if(candidate&&std::equal(candidate->begin(),candidate->end(),target.begin(),target.end()))
+   return SoundHistoryParameter{int(i),value};
+ }
+ return {};
+}
 inline const Bytes* soundParameterSource(const Graph& graph,Id sound){
  auto* node=graph.find(sound);auto* s=graph.get<Sound>(sound);
  if(!node||!s||node->origin.unresolved||node->origin.profile!="SY85")return nullptr;

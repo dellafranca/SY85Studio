@@ -47,11 +47,32 @@ int main(int argc,char** argv){
  sy85::EditHistory history;
  assert(history.record(drag.initial,drag.expected,ticket.epoch,true));
  Bytes current=drag.expected;
- auto apply=[&](const auto& expected,const auto& target,bool live){assert(current==expected&&live);current=target;return true;};
+ // The same one-parameter transport can undo and redo a live sweep.
+ // Rebuild the target through the mapped parameter, rather than adopt a
+ // new Voice (which resets the buffer identity and invokes the bulk guard).
+ auto apply=[&](const auto& expected,const auto& target,bool live){
+  assert(current==expected&&live);
+  auto change=soundHistoryParameter(expected,target);assert(change&&change->index==cutoffIndex);
+  auto next=soundParameterEdit(current,change->index,change->value);assert(next&&*next==target);
+  const auto wire=sy85::parameterChange(sy85::parameters[change->index],change->value);
+  assert(wire.size()==11&&wire[9]==change->value);current=*next;return true;
+ };
  assert(history.step(current,ticket.epoch,false,apply)&&current==raw);
  assert(!history.can(current,ticket.epoch,false));
  assert(history.step(current,ticket.epoch,true,apply)&&current==*last);
  assert(!history.can(current,ticket.epoch+1,false));
+ // An identical snapshot, mixed change, unsupported FX field, altered
+ // checksum or unrelated native data must not use the single-field route.
+ assert(!soundHistoryParameter(raw,raw));
+ const auto& resonance=sy85::parameters[resonanceIndex];
+ auto other=soundParameterEdit(*last,resonanceIndex,raw[resonance.offset]==30?31:30);
+ assert(other&&!soundHistoryParameter(raw,*other));
+ auto unknown=raw;unknown[20]=(unknown[20]+1)%128;
+ unsigned sum=0;for(size_t k=6;k<unknown.size()-2;++k)sum+=unknown[k];
+ unknown[unknown.size()-2]=(128-sum%128)%128;
+ assert(sy85::validSessionVoice(unknown)&&!soundHistoryParameter(raw,unknown));
+ auto broken=*last;broken[broken.size()-2]^=1;
+ assert(!soundHistoryParameter(raw,broken)&&!soundHistoryParameter(broken,raw));
  auto p=preserveLegacyProject(sy85::encodeProjectState(false,raw));assert(p&&p->active);
  HierarchyView v(*p);assert(v.selectLayer(0)&&nativeSoundRoot(v));
  const auto sound=v.branch().sound,wave=v.branch().waveform,inst=v.branch().instrument;
@@ -63,6 +84,11 @@ int main(int argc,char** argv){
   auto next=soundParameterEdit(raw,i,value);assert(next&&sy85::validSessionVoice(*next));
   for(size_t j=0;j<raw.size();++j)if(j!=size_t(field.offset)&&j!=raw.size()-2)assert(raw[j]==(*next)[j]);
   assert((*next)[field.offset]==value);
+  if(raw[field.offset]>=field.minimum&&raw[field.offset]<=field.maximum){
+   auto forward=soundHistoryParameter(raw,*next),back=soundHistoryParameter(*next,raw);
+   assert(forward&&forward->index==i&&forward->value==value);
+   assert(back&&back->index==i&&back->value==raw[field.offset]);
+  }else assert(!soundHistoryParameter(raw,*next)&&!soundHistoryParameter(*next,raw));
   assert(!soundParameterEdit(raw,i,field.maximum+1));
   assert(!soundParameterEdit(raw,i,field.minimum-1));
  }

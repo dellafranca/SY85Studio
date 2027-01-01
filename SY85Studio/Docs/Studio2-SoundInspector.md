@@ -1,4 +1,4 @@
-# Studio 2.0-dev.8 / dev.9 — contextual Sound editing
+# Studio 2.0-dev.8–dev.10 — contextual Sound editing
 
 The graph remains the primary workspace. Select a **Sound** card, or use
 **Parameters** in its details, to open the parameter inspector beside the
@@ -27,6 +27,11 @@ is settled. Offline draft sliders still commit once on release.
   Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z use the same guarded history path as the
   inline Undo/Redo buttons. A complete live sweep is one history entry
   and one host automation gesture. Text fields retain ordinary text undo.
+  In dev.10, Graph undo/redo of a reversible single mapped parameter uses
+  the existing lightweight MIDI parameter route instead of retransmitting
+  the whole Voice. The exact target bytes must be reproducible by that
+  one operation. Other history entries retain the existing bulk restore
+  and settling guard; native editors and drafts are unchanged.
   A changed Voice, connection, graph context or invalid edit cancels
   the remaining slider updates. A busy transport can delay a final value
   for up to one second, after which it is discarded with a status message.
@@ -63,8 +68,9 @@ powershell -ExecutionPolicy Bypass -File .\Build-Development.ps1 -Launch
    parameter updates, and the native editor agrees with the final value.
    With focus outside numeric text editing, press Ctrl+Z once to restore
    the value before the sweep; Ctrl+Y restores the final value. Repeat
-   via the inline Undo/Redo buttons (allow the brief bulk-restore guard
-   to clear between actions). In a DAW, verify the same mapped automation
+   via the inline Undo/Redo buttons. For a single mapped parameter in
+   dev.10 verify no bulk Voice dump or auto EXIT is queued; only allow
+   normal MIDI queue settling. In a DAW, verify the same mapped automation
    parameter with the bridge already armed and one gesture per sweep.
 3. In an archived or layered Voice, select Sound; verify no live parameter
    edits are possible, start a local draft, change one parameter, undo/redo
@@ -81,7 +87,10 @@ powershell -ExecutionPolicy Bypass -File .\Build-Development.ps1 -Launch
 All 68 portable tests passed, including the new Sound parameter suite.
 The focused suite additionally verifies the edit ticket's generation and
 epoch guard, shortcut ownership, coalescing, final-value delivery policy
-and one undo/redo entry for a sweep. Dev.8 Windows UI/navigation and
-Sound inspector were visually confirmed by the maintainer; dev.9
-JUCE/Windows compilation and real-time hardware acceptance remain to be
-completed.
+and one undo/redo entry for a sweep. The dev.10 addition verifies that
+both directions of mapped single-parameter history reproduce the exact
+target bytes and that mixed/unmapped/corrupt targets cannot use the
+lightweight route. The maintainer confirmed dev.8 Graph navigation and
+Sound inspector, and dev.9 continuous hardware filter sweeps, undo and
+redo (with the bulk-restore delay). Dev.10 Windows and physical MIDI
+acceptance remain to be completed.

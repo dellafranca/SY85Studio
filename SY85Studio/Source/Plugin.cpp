@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.9";
+static constexpr char studioDisplayVersion[]="2.0-dev.10";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1216,7 +1216,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    seenMidiEpoch==processor.midiEpoch()&&!processor.hasOutgoingMidi()&&!processor.bridgeConnection().hasPendingUiCommands()&&
    history.can(historySnapshot(),seenMidiEpoch,redo);
  }
- bool applyHistory(bool redo){
+ bool applyHistory(bool redo,bool preferSoundParameter=false){
   if(!canHistory(redo))return false;
   const auto before=historySnapshot();const auto epoch=seenMidiEpoch;
   bool liveSent=false;
@@ -1242,6 +1242,27 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
      }else{
       if(!sy85::validSessionVoice(target))return;
       const bool wasLive=processor.hardwareLive();
+      if(preferSoundParameter){
+       // The graph already verifies the current Voice and connection. For a
+       // reversible mapped parameter undo/redo, send the same lightweight
+       // edit used during its slider sweep. Avoid bulk reset / auto EXIT.
+       if(!graphSoundReady())return;
+       if(ready&&wasLive)if(auto change=sy85::studio::soundHistoryParameter(expected,target)){
+        selected=change->index;parameter.setSelectedId(selected+1,juce::dontSendNotification);
+        const auto& field=sy85::parameters[selected];
+        {juce::ScopedValueSetter<bool> guard(syncingUi,true);
+         cutoff.setRange(field.minimum,field.maximum,1);cutoff.setValue(change->value,juce::dontSendNotification);}
+        commit(false,false); // balance host gesture; do not add a new history entry
+        accepted=historySnapshot()==target;
+        if(!accepted){dirty=false;processor.disarmAutomation(true);slotUnconfirmed=true;return;}
+        liveSent=true;
+        if(!bridgeMode()){
+         dirty=true;liveSent=flushDirectEdit();
+         if(!liveSent){processor.disarmAutomation(true);slotUnconfirmed=true;append("History parameter TX rejected | Receive Voice before further edits");}
+        }
+        return;
+       }
+      }
       // Never restore a snapshot into a different patch/host recall.
       dirty=false;processor.rememberVoice(juce::MemoryBlock(target.data(),target.size()));
       pullVoice();latest=voice;accepted=historySnapshot()==target;
@@ -1729,7 +1750,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   bool applied=false;
   processor.withPatchAuthority(ticket.epoch,false,[&]{
    auto current=graphSoundBinding(expected);
-   if(sy85::studio::soundEditTicketMatches(current,ticket))applied=applyHistory(redo);
+   if(sy85::studio::soundEditTicketMatches(current,ticket))applied=applyHistory(redo,true);
   });
   graphSoundFastRefreshUntil=nowMs()+1200;refreshGraphSnapshot(true);return applied;
  }
