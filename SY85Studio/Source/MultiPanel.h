@@ -159,14 +159,19 @@ public:
     backupNames[slot]=records.size()==1?multi::dependencies::patchName(records.front())+" [B]":"[conflicting backups]";
   for(auto& c:rows)c.lastBank=c.lastKind=c.lastMemory=-1;
  }
- void addRecoveryActions(juce::PopupMenu& menu) const {
-  menu.addItem(20,"Confirm matching Song on physical synth",songMatches.isEnabled()&&!confirmedSong());
-  menu.addItem(21,receive.getButtonText(),receive.isEnabled());
-  menu.addItem(22,apply.getButtonText(),apply.isEnabled());
-  menu.addItem(23,disconnect.getButtonText(),disconnect.isEnabled());
-  menu.addItem(24,verify.getButtonText(),verify.isEnabled());
-  menu.addItem(25,dependencies.getButtonText(),dependencies.isEnabled());
-  menu.addItem(26,enterSong.getButtonText(),enterSong.isEnabled());
+ bool canGoOffline()const{return disconnect.isEnabled();}
+ bool canConfirmMatchingSong()const{return songMatches.isEnabled()&&!confirmedSong()&&selectedSong()>=0;}
+ void addRecoveryActions(juce::PopupMenu& menu,bool onlyAvailable=false,bool graphContext=false) const {
+  auto add=[&](int id,const juce::String& text,bool ready){if(ready||!onlyAvailable)menu.addItem(id,text,ready);};
+  if(!graphContext){
+   add(20,"Confirm matching Song on physical synth",canConfirmMatchingSong());
+   add(21,receive.getButtonText(),receive.isEnabled());
+  }
+  add(22,apply.getButtonText(),apply.isEnabled());
+  add(23,disconnect.getButtonText(),disconnect.isEnabled());
+  add(24,verify.getButtonText(),verify.isEnabled());
+  if(!graphContext)add(25,dependencies.getButtonText(),dependencies.isEnabled());
+  add(26,enterSong.getButtonText(),enterSong.isEnabled());
  }
  void recoveryAction(int id){
   if(id==20&&songMatches.isEnabled()&&!confirmedSong()){confirmReadback();if(onConfirm)onConfirm();return;}

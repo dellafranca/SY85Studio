@@ -29,7 +29,8 @@ public:
   addAndMakeVisible(current);addAndMakeVisible(hint);addAndMakeVisible(filter);addAndMakeVisible(results);addAndMakeVisible(stageButton);
   current.setFont(StudioLook::panelFont(15.0f,juce::Font::bold));hint.setFont(StudioLook::panelFont(13.0f));hint.setColour(juce::Label::textColourId,StudioLook::muted());
   current.setText("No normal voice loaded",juce::dontSendNotification);
-  hint.setText("Choose a factory waveform. Stage changes locally, then Send to Edit Buffer.",juce::dontSendNotification);
+  hint.setText("Stage a waveform locally; apply via Advanced > Hardware recovery.",juce::dontSendNotification);
+  hint.setTooltip("Tools > Advanced > Hardware recovery > Send to Edit Buffer");
   filter.setFont(StudioLook::panelFont(15.0f));filter.setTextToShowWhenEmpty("Search name, number or category",StudioLook::muted());
   filter.onTextChange=[this]{results.deselectAllRows();rows=waves::search(filter.getText().toStdString());results.updateContent();if(!rows.empty())results.scrollToEnsureRowIsOnscreen(0);results.repaint();updateButton();};
   results.setModel(this);results.setRowHeight(25);results.setColour(juce::ListBox::backgroundColourId,StudioLook::bg());results.setColour(juce::ListBox::outlineColourId,StudioLook::edge());results.setOutlineThickness(1);
@@ -59,8 +60,8 @@ public:
   auto r=getLocalBounds().reduced(10);
   const bool narrow=r.getWidth()<420;
   current.setBounds(r.removeFromTop(narrow?45:25));auto top=r.removeFromTop(32);
-  if(narrow){filter.setBounds(top.reduced(2));stageButton.setBounds(r.removeFromTop(32).reduced(2));hint.setText("Stage locally; use Tools > Send to Edit Buffer to apply.",juce::dontSendNotification);}
-  else{stageButton.setBounds(top.removeFromRight(156).reduced(2));filter.setBounds(top.reduced(2));hint.setText("Choose a factory waveform. Stage changes locally, then Send to Edit Buffer.",juce::dontSendNotification);}
+  if(narrow){filter.setBounds(top.reduced(2));stageButton.setBounds(r.removeFromTop(32).reduced(2));hint.setText("Stage locally; apply via Advanced > Hardware recovery.",juce::dontSendNotification);}
+  else{stageButton.setBounds(top.removeFromRight(156).reduced(2));filter.setBounds(top.reduced(2));hint.setText("Stage a waveform locally; apply via Advanced > Hardware recovery.",juce::dontSendNotification);}
   hint.setBounds(r.removeFromBottom(narrow?44:24));results.setBounds(r.reduced(2,3));
  }
 };

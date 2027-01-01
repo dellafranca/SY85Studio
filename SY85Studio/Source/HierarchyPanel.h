@@ -27,7 +27,8 @@ class HierarchyPanel final : public juce::Component {
  std::unique_ptr<juce::FileChooser> fileChooser;
  bool fileBusy=false,confirmDiscard=false;
  HierarchyAction edit{"Edit local draft"}, open{"Open draft"}, save{"Save draft"}, discard{"Discard draft"}, undo{"Undo"}, redo{"Redo"};
- HierarchyAction audition{"Audition on SY85"}, soundParameters{"Parameters"};
+ HierarchyAction audition{"Audition on SY85"}, soundParameters{"Parameters"}, resolveBackup{"Attach patch backup..."};
+ std::function<void(juce::Component&)> onBackup;
  SoundInspector soundInspector;
  PerformanceInspector performanceInspector;
  TrackInspector trackInspector;
@@ -48,6 +49,7 @@ class HierarchyPanel final : public juce::Component {
  juce::ComboBox targets;
  juce::Label draftStatus;
  std::vector<Id> targetIds;
+ bool canResolve(Id id)const{const auto* n=view.node(id);return !draft&&!fileBusy&&!auditionBusy&&bool(onBackup)&&n&&n->origin.unresolved;}
  bool trackChosen()const{return view.selection().focus==Focus::track&&view.branch().track.has_value();}
  bool layerChosen()const{return (view.selection().focus==Focus::layer||view.selection().focus==Focus::sound)&&view.branch().layer.has_value();}
  void startDraft(Project p){
@@ -337,11 +339,12 @@ class HierarchyPanel final : public juce::Component {
   c.writable=raw&&!busy&&(ready||(draft&&!shared));
   c.canSwitch=c.writable&&performanceLayer>=0&&b.layer&&(b.layer->sound||b.layer->enabled);
   c.canDraft=raw&&!draft&&!busy;c.canSave=draft&&!busy;
+  c.canBackup=!raw&&canResolve(b.instrument);
   c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(false));
   c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(true));
   c.scope=draft?"LOCAL DRAFT":c.live?"LIVE PERFORMANCE EDIT BUFFER":"LOCAL SNAPSHOT";
   juce::String description=performanceLayer<0?"Instrument mix":juce::String(sy85::studio::presentation::shortName(view,b.sound));
-  c.detail=description+" | "+(!raw?juce::String("Performance data missing. Attach an addressed patch backup in Tools.") : draft?(shared?"Shared Instrument. Make track independent in Details.":"Local mix only; no MIDI."):
+  c.detail=description+" | "+(!raw?juce::String("Performance data missing. Attach a memory-addressed patch backup to inspect it.") : draft?(shared?"Shared Instrument. Make track independent in Details.":"Local mix only; no MIDI."):
    c.live?(queued?"History queued; waiting for MIDI.":ready?"Live mix; no bank write.":"Waiting for MIDI; history can be queued."):"Read-only Performance; edit a local draft.");
   performanceInspector.setContext(std::move(c));performanceInspector.setVisible(true);performanceInspector.toFront(false);
  }
@@ -386,6 +389,7 @@ class HierarchyPanel final : public juce::Component {
   const bool shared=soundShared(view.project().graph,b.sound);
   c.writable=raw&&!busy&&(c.live||(draft&&!shared));
   c.canDraft=!draft&&!busy&&raw;
+  c.canBackup=!raw&&canResolve(b.sound);
   c.canCopy=draft&&shared&&layerChosen()&&b.layer.has_value()&&!busy&&view.project().graph.usedBy(b.instrument).size()<=1;
   c.canAudition=!busy&&bool(onAudition)&&!voiceAuditionCandidate(view).empty();
   c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(false));
@@ -402,7 +406,7 @@ class HierarchyPanel final : public juce::Component {
   }else{
    c.scope="LOCAL SNAPSHOT";
    c.detail=raw?"Read-only Voice data. Start a draft to edit without switching hardware modes.":
-    "No matching normal Voice data. Import and assign a backed-up Sound.";
+    c.canBackup?"Only the patch reference is known. Attach a memory-addressed backup to inspect this Sound.":"No matching normal Voice data. Import and assign a backed-up Sound in a draft.";
   }
   soundInspector.setContext(std::move(c));
   soundInspector.setVisible(true);soundInspector.toFront(false);
@@ -545,19 +549,25 @@ class HierarchyPanel final : public juce::Component {
   selectedContext.setText(juce::String(contextText(view)),juce::dontSendNotification);
   selectedContext.setTooltip(juce::String(contextText(view)));
   auto details=juce::String(view.selectedDetailsText(false));
-  if(pick.focus==Focus::waveform&&!b.waveform)details="No waveform data for this Sound. Attach an addressed patch backup in Tools to resolve it.\n\n"+details;
+  if(pick.focus==Focus::waveform&&!b.waveform)details="No waveform data for this Sound. Attach a memory-addressed patch backup to resolve it.\n\n"+details;
   if(pick.focus==Focus::sample&&!b.sample)details="No mapped sample zone. Preset waveforms do not expose their PCM samples.\n\n"+details;
   inspector.setText(details,false);
-  audition.setVisible(bool(onAudition)&&pick.focus==Focus::sound);
-  soundParameters.setVisible(false);
   auto candidate=sy85::studio::voiceAuditionCandidate(view);
+  audition.setVisible(bool(onAudition)&&pick.focus==Focus::sound&&!candidate.empty());
+  const auto unresolvedId=(pick.focus==Focus::waveform&&!b.waveform)?b.sound:
+    pick.focus==Focus::instrument||pick.focus==Focus::track?b.instrument:
+    pick.focus==Focus::sound||pick.focus==Focus::layer?b.sound:Id(0);
+  resolveBackup.setVisible(activeInspector()==InspectorPage::details&&canResolve(unresolvedId)&&
+    (unresolvedId==b.sound?!sy85::studio::soundParameterSource(view.project().graph,b.sound):
+      sy85::studio::performanceInstrument(view)&&!sy85::studio::performanceMixSource(view.project().graph,b.instrument)));
+  soundParameters.setVisible(false);
   audition.setEnabled(!auditionBusy&&!candidate.empty()&&!fileBusy);
   audition.setTooltip(candidate.empty()?"Normal Voice backup and matching preset waveform required. Import a local bank and assign a backed-up Sound.":"Temporary Voice edit-buffer audition; original verified and restored. Main editor must be in Voice mode.");
   refreshDraft();
   refreshSoundInspector();refreshPerformanceInspector();refreshTrackInspector();refreshWaveInspector();refreshContextTabs();
   if(soundInspector.isVisible()||performanceInspector.isVisible()||trackInspector.isVisible()||waveInspector.isVisible()){
    for(auto* c:std::initializer_list<juce::Component*>{&selectedHeading,&selectedTitle,&selectedContext,&inspector,&draftHeading,&draftStatus,
-    &audition,&soundParameters,&assignHeading,&searchAssets,&targets,&assign,&detach,&enable,&edit,&open,&save,&discard,&undo,&redo,&importLibrary,&importSyx})
+    &audition,&soundParameters,&resolveBackup,&assignHeading,&searchAssets,&targets,&assign,&detach,&enable,&edit,&open,&save,&discard,&undo,&redo,&importLibrary,&importSyx})
     c->setVisible(false);
   }
   resized();repaint();
@@ -635,6 +645,7 @@ public:
  void refreshSoundReadiness(){if(soundInteracting())return;if(soundInspector.isVisible())refreshSoundInspector();if(performanceInspector.isVisible())refreshPerformanceInspector();if(trackInspector.isVisible())refreshTrackInspector();if(waveInspector.isVisible())refreshWaveInspector();}
  void soundNotice(juce::String message){if(soundInspector.isVisible())soundInspector.notice(message);else if(performanceInspector.isVisible())performanceInspector.notice(message);else if(trackInspector.isVisible())trackInspector.notice(message);}
 
+ void setBackupAction(std::function<void(juce::Component&)> action){onBackup=std::move(action);refresh();}
  void setAudition(std::function<void(sy85::studio::Bytes)> action){onAudition=std::move(action);refresh();}
  void setAuditionBusy(bool busy){
   auditionBusy=busy;audition.setButtonText(busy?"Audition in progress...":"Audition on SY85");
@@ -645,6 +656,11 @@ public:
    button->setWantsKeyboardFocus(true);addAndMakeVisible(*button);
   }
   style(audition);addChildComponent(audition);audition.setEmphasis(true);
+  style(resolveBackup);addChildComponent(resolveBackup);resolveBackup.setEmphasis(true);
+  resolveBackup.setTooltip("Attach a memory-addressed backup to resolve missing patch data; no MIDI writes.");
+  auto resolve=[this](juce::Component& anchor){if(!draft&&!fileBusy&&!auditionBusy&&onBackup)onBackup(anchor);};
+  resolveBackup.onClick=[this,resolve]{resolve(resolveBackup);};
+  soundInspector.onBackup=resolve;performanceInspector.onBackup=resolve;
   style(soundParameters);addChildComponent(soundParameters);soundParameters.setEmphasis(true);
   soundParameters.onClick=[this]{focus(Focus::sound);};
   addChildComponent(soundInspector);addChildComponent(performanceInspector);addChildComponent(trackInspector);addChildComponent(waveInspector);
@@ -821,7 +837,7 @@ public:
   if(b.sample)wire(g,soundConnector(layout.waveform,layout.sample),true);
  }
  void resized()override{
-  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible()||soundParameters.isVisible()||(!soundInspector.isVisible()&&view.selection().focus==Focus::sound),contextPages.size()>1);
+  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible()||resolveBackup.isVisible()||soundParameters.isVisible(),contextPages.size()>1);
   auto place=[&](juce::Component& c,sy85::studio::presentation::Rect r){c.setBounds(bounds(r));};
   place(root,view.tracks()?layout.arrangement:layout.instrument);
   place(instrument,view.tracks()?layout.instrument:sy85::studio::presentation::Rect{});
@@ -833,6 +849,7 @@ public:
   place(selectedContext,layout.context);place(inspector,layout.details);
   auto actions=bounds(layout.audition);
   if(soundParameters.isVisible())soundParameters.setBounds(actions.removeFromLeft(actions.getWidth()/2).reduced(1));
+  if(resolveBackup.isVisible())resolveBackup.setBounds((audition.isVisible()?actions.removeFromLeft(actions.getWidth()/2):actions).reduced(1));
   audition.setBounds(actions.reduced(1));
   auto nav=bounds(layout.inspectorNavigation);
   if(contextPages.size()>1)for(size_t i=0;i<contextPages.size()&&i<contextTabs.size();++i)contextTabs[i].setBounds(nav.removeFromLeft(nav.getWidth()/int(contextPages.size()-i)).reduced(2,1));

@@ -11,13 +11,13 @@ public:
   juce::String name,scope,detail;
   sy85::studio::Bytes raw;
   bool writable=false,draft=false,canDraft=false,canCopy=false,canAudition=false,canUndo=false,canRedo=false,canSave=false;
-  bool live=false;
+  bool live=false,canBackup=false;
  };
 private:
  Context context;
  juce::Label title,scope,detail,groupLabel;
  HierarchyAction back{"Details"}, makeDraft{"Edit local draft"}, independent{"Independent copy"},
-  audition{"Audition on SY85"}, undo{"Undo"}, redo{"Redo"}, save{"Save draft"};
+  backup{"Attach patch backup..."}, audition{"Audition on SY85"}, undo{"Undo"}, redo{"Redo"}, save{"Save draft"};
  juce::ComboBox page;
  std::array<juce::Label,8> labels;
  std::array<juce::Slider,8> sliders;
@@ -57,6 +57,7 @@ private:
  }
 public:
  std::function<void()> onBack,onDraft,onCopy,onAudition,onSave;
+ std::function<void(juce::Component&)> onBackup;
  std::function<void(bool)> onHistory;
  std::function<void(const sy85::studio::Bytes&,int,int)> onParameter;
  std::function<bool(const sy85::studio::Bytes&,int)> onLiveBegin;
@@ -66,10 +67,12 @@ public:
   groupLabel.setText("Voice parameter group",juce::dontSendNotification);groupLabel.setColour(juce::Label::textColourId,StudioLook::muted());
   detail.setJustificationType(juce::Justification::topLeft);
   for(auto* l:{&title,&scope,&detail,&groupLabel})addAndMakeVisible(*l);
-  for(auto* b:{&back,&makeDraft,&independent,&audition,&undo,&redo,&save}){
+  for(auto* b:{&back,&makeDraft,&independent,&backup,&audition,&undo,&redo,&save}){
    b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);
   }
-  makeDraft.setEmphasis(true);audition.setEmphasis(true);save.setEmphasis(true);
+  makeDraft.setEmphasis(true);backup.setEmphasis(true);audition.setEmphasis(true);
+  backup.setTooltip("Attach a user-provided, memory-addressed SY85 backup. No MIDI writes.");
+  backup.onClick=[this]{if(context.canBackup&&onBackup)onBackup(backup);};save.setEmphasis(true);
   back.onClick=[this]{if(onBack)onBack();};makeDraft.onClick=[this]{if(onDraft)onDraft();};
   independent.onClick=[this]{if(onCopy)onCopy();};audition.onClick=[this]{if(onAudition)onAudition();};
   save.onClick=[this]{if(onSave)onSave();};
@@ -125,6 +128,7 @@ public:
   save.setVisible(context.draft);save.setEnabled(context.canSave);
   undo.setVisible(context.draft||context.live);redo.setVisible(context.draft||context.live);
   undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
+  backup.setVisible(context.canBackup);backup.setEnabled(context.canBackup);
   audition.setVisible(context.canAudition);audition.setEnabled(context.canAudition);
   groupLabel.setVisible(context.raw.size()==239);page.setVisible(context.raw.size()==239);page.setEnabled(context.raw.size()==239);refreshPage();
  }
@@ -138,6 +142,7 @@ public:
   auto r=getLocalBounds().reduced(12,10);
   auto top=r.removeFromTop(30);back.setVisible(false);title.setBounds(top.reduced(0,2));
   scope.setBounds(r.removeFromTop(22));detail.setBounds(r.removeFromTop(46));r.removeFromTop(4);
+  if(backup.isVisible()){backup.setBounds(r.removeFromTop(34).reduced(1,2));r.removeFromTop(4);}
   if(page.isVisible()){groupLabel.setBounds(r.removeFromTop(18));page.setBounds(r.removeFromTop(30));r.removeFromTop(6);}
   if(audition.isVisible()||makeDraft.isVisible()||save.isVisible()){
    auto bottom=r.removeFromBottom(34);

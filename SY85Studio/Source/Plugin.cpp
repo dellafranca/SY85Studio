@@ -52,7 +52,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.15";
+static constexpr char studioDisplayVersion[]="2.0-dev.16";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -783,54 +783,121 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
          " | centre paints "+juce::String(centrePaints)+" | body draws "+juce::String(bodyDraws)+
          " | centre "+juce::String(processor.workspace.width)+" px | window "+juce::String(getWidth())+" x "+juce::String(getHeight()));
  }
+ bool graphIsVisible()const{return showGraphWorkspace&&!showLibrary&&!showSamples&&bool(dependencyWindow);}
+ bool nativeToolContext()const{return !graphIsVisible()||dependencyWindow->currentNativeTools();}
+ bool graphReadSafe(){
+  return graphIsVisible()&&dependencyWindow->currentNativeTools()&&graphBackupReady()&&hasInput()&&hasOutput()&&
+   !processor.hasOutgoingMidi()&&!processor.bridgeConnection().hasPendingUiCommands()&&
+   (!showMulti||nowMs()>=multiQuarantine);
+ }
+ bool graphCanRead(){return graphReadSafe()&&request.isEnabled()&&(!showMulti||multiPanel.confirmedSong());}
+ bool graphCanConfirm(){return graphReadSafe()&&showMulti&&multiPanel.canConfirmMatchingSong();}
+ void showGraphRead(juce::Component& anchor,sy85::studio::GraphReadAction action){
+  using A=sy85::studio::GraphReadAction;
+  if((action==A::read&&!graphCanRead())||(action==A::confirmSong&&!graphCanConfirm()))return;
+  if(action!=A::read&&action!=A::confirmSong)return;
+  const bool wasPerformance=showPerformance,wasMulti=showMulti;
+  const auto epoch=processor.midiEpoch();const auto song=multiPanel.selectedSong();
+  juce::MemoryBlock expected;processor.getStateInformation(expected);
+  juce::PopupMenu confirm;
+  if(action==A::confirmSong){
+   confirm.addSectionHeader("Confirm the physical SY85");
+   confirm.addItem(1,"I have selected Song "+juce::String(song+1)+" on the SY85");
+  }else{
+   confirm.addSectionHeader("Replace the current local snapshot?");
+   confirm.addItem(1,"Read from SY85 (no bank write)");
+  }
+  confirm.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
+   [safe=juce::Component::SafePointer<Editor>(this),action,epoch,song,wasPerformance,wasMulti,expected](int result){
+    if(!safe||result!=1||safe->processor.midiEpoch()!=epoch||safe->showMulti!=wasMulti||safe->showPerformance!=wasPerformance||
+       (wasMulti&&safe->multiPanel.selectedSong()!=song))return;
+    juce::MemoryBlock current;safe->processor.getStateInformation(current);if(current!=expected)return;
+    if(action==A::confirmSong&&safe->graphCanConfirm())safe->multiPanel.recoveryAction(20);
+    if(action==A::read&&safe->graphCanRead()&&safe->request.onClick)safe->request.onClick();
+   });
+ }
+ void updateGraphRead(){
+  if(dependencyWindow)dependencyWindow->updateReadAction(graphCanRead(),graphCanConfirm(),multiPanel.selectedSong()+1);
+ }
  void showPatchActions(){
+  using namespace sy85::studio;
+  const bool graph=graphIsVisible(),native=nativeToolContext();
+  const bool safeNative=native&&!workspaceAudition.active()&&!libraryBusy();
   juce::PopupMenu menu;
-  menu.addItem(34,"Graph",!workspaceAudition.active(),showGraphWorkspace&&!showLibrary&&!showSamples);
-  menu.addItem(35,"Librarian",libraryButton.isEnabled()&&!libraryBusy(),showLibrary);
-  menu.addItem(36,"Sample tools",!showMulti&&!showPerformance&&!libraryBusy(),showSamples);
-  menu.addItem(37,"MIDI diagnostics",true,showLog);
+  // The graph is the home view, not a persistent checked menu item.
+  if(!graph||returnToGraph(dependencyWindow->toolsContext()))menu.addItem(34,"Return to graph",!workspaceAudition.active());
+  juce::PopupMenu files;
+  if(safeNative&&import.isEnabled())files.addItem(3,import.getButtonText()+"...",true);
+  if(safeNative&&save.isEnabled()&&!slotUnconfirmed)files.addItem(4,"Save current patch SYX...",true);
+  if(graph&&graphBackupReady())files.addItem(105,"Project patch backup...",true);
+  if(files.getNumItems()>0)menu.addSubMenu("Patch files",files);
+  if(!showLibrary&&safeNative&&libraryButton.isEnabled())menu.addItem(35,"Librarian",true);
+  if(!showSamples&&safeNative&&!showMulti&&!showPerformance)menu.addItem(36,"Sample tools",true);
+  juce::PopupMenu advanced;
+  advanced.addItem(37,showLog?"Hide MIDI diagnostics":"MIDI diagnostics",true);
   juce::PopupMenu hardware;
-  hardware.addItem(41,"Current hardware editor",!workspaceAudition.active());
-  hardware.addItem(42,"Sound parameters (Voice)",!libraryBusy(),!showMulti&&!showPerformance);
-  hardware.addItem(43,"Instrument layers (Performance)",!libraryBusy(),showPerformance&&!showMulti);
-  hardware.addItem(44,"Arrangement mixer (Song / Multi)",!libraryBusy(),showMulti);
-  menu.addSubMenu("Advanced hardware editor",hardware,!workspaceAudition.active());
-  if(showGraphWorkspace&&!showLibrary&&!showSamples&&dependencyWindow){
-   juce::PopupMenu graphMenu;dependencyWindow->addGraphActions(graphMenu);
-   menu.addSubMenu("Graph tools",graphMenu);
+  if(safeNative&&(graph||showLibrary||showSamples))hardware.addItem(41,"Current hardware editor",true);
+  if(!libraryBusy()&&!workspaceAudition.active()){
+   if(showMulti||showPerformance)hardware.addItem(42,"Sound parameters (Voice)",true);
+   if(!showPerformance||showMulti)hardware.addItem(43,"Instrument layers (Performance)",true);
+   if(!showMulti)hardware.addItem(44,"Arrangement mixer (Song / Multi)",true);
   }
-  menu.addSeparator();menu.addSectionHeader("Current hardware patch");
-  if(!showMulti)menu.addItem(1,request.getButtonText(),request.isEnabled()&&!libraryBusy());
-  if(!showMulti)menu.addItem(2,send.getButtonText(),send.isEnabled()&&!libraryBusy()&&!slotUnconfirmed&&hasOutput());
-  if(showMulti){
-   multiPanel.addRecoveryActions(menu);
-   menu.addItem(27,"Refresh Song catalogue",canScanSongs());
-   menu.addItem(32,"Copy Multi pan report (after Verify mixer)",canCopyPanReport());
-   menu.addItem(11,"Read current Song number (diagnostic)",canProbeSongSetup());
-   menu.addItem(12,"Automatic Song selection (stopped SY85)",canProbeSongSetup(),automaticSongSelection);
+  if(hardware.getNumItems()>0)advanced.addSubMenu("Hardware editors",hardware);
+  if(graph&&dependencyWindow){
+   juce::PopupMenu reports;dependencyWindow->addGraphActions(reports);
+   if(reports.getNumItems()>0)advanced.addSubMenu("Reports and snapshots",reports);
   }
-  if(showPerformance&&!showMulti)performancePanel.addPatchActions(menu);
-  if(!showGraphWorkspace||showLibrary||showSamples){menu.addSeparator();menu.addItem(30,"Undo hardware edit",canHistory(false));menu.addItem(31,"Redo hardware edit",canHistory(true));}
-  menu.addSeparator();menu.addItem(3,import.getButtonText(),!libraryBusy());menu.addItem(4,save.getButtonText(),save.isEnabled()&&!slotUnconfirmed);
-  menu.addSeparator();
+  // Preserve recovery operations and explicit hardware writes, but only
+  // in the advanced menu and only for the actual hardware context.
+  juce::PopupMenu recovery;
+  if(safeNative){
+   if(!graph&&!showMulti&&request.isEnabled())recovery.addItem(1,request.getButtonText(),true);
+   if(!showMulti&&send.isEnabled()&&!slotUnconfirmed&&hasOutput())recovery.addItem(2,send.getButtonText(),true);
+   if(showMulti){
+    multiPanel.addRecoveryActions(recovery,true,graph);
+    if(canScanSongs())recovery.addItem(27,"Refresh Song catalogue",true);
+    if(canCopyPanReport())recovery.addItem(32,"Copy Multi pan report",true);
+    if(canProbeSongSetup()){
+     recovery.addItem(11,"Read current Song number (diagnostic)",true);
+     recovery.addItem(12,"Automatic Song selection (stopped SY85)",true,automaticSongSelection);
+    }
+   }
+   if(showPerformance&&!showMulti)performancePanel.addPatchActions(recovery,true);
+   if(!graph||showLibrary||showSamples){
+    if(canHistory(false))recovery.addItem(30,"Undo hardware edit",true);
+    if(canHistory(true))recovery.addItem(31,"Redo hardware edit",true);
+   }
+  }
+  // Go offline also cancels an in-flight Song read; never hide the escape
+  // hatch just because the hardware is busy.
+  if(native&&!safeNative&&showMulti&&!workspaceAudition.active()&&multiPanel.canGoOffline())recovery.addItem(23,"Go offline / cancel Song transfer",true);
+  if(recovery.getNumItems()>0)advanced.addSubMenu("Hardware recovery",recovery);
+  juce::PopupMenu preferences,sidePanels;
   const auto& layout=processor.workspace;
-  menu.addSectionHeader("Side panels");
-  menu.addItem(5,"Fixed centre - resize window",true,!layout.reserveSides&&!layout.detachedSides);
-  menu.addItem(8,"Fixed centre - reserve side space",true,layout.reserveSides&&!layout.detachedSides);
+  sidePanels.addItem(5,"Fixed centre - resize window",true,!layout.reserveSides&&!layout.detachedSides);
+  sidePanels.addItem(8,"Fixed centre - reserve side space",true,layout.reserveSides&&!layout.detachedSides);
   #if JUCE_WINDOWS
-  if(processor.standalone())menu.addItem(9,"Independent adjoining panels (no instrument resize)",true,layout.detachedSides);
+  if(processor.standalone())sidePanels.addItem(9,"Independent adjoining panels",true,layout.detachedSides);
   #endif
-  menu.addItem(6,"Trace panel repaints in MIDI diagnostics",true,tracePanels);
-  if(processor.standalone()){
-   menu.addSeparator();menu.addSectionHeader("Standalone");
-   menu.addItem(10,"Startup sound",true,processor.startupSoundEnabled());
-  }
-  const bool wasPerformance=showPerformance;const bool wasMulti=showMulti;
+  preferences.addSubMenu("Side panels",sidePanels);
+  preferences.addItem(6,"Trace panel repaints",true,tracePanels);
+  if(processor.standalone())preferences.addItem(10,"Startup sound",true,processor.startupSoundEnabled());
+  advanced.addSubMenu("Preferences",preferences);
+  menu.addSubMenu("Advanced",advanced);
+  const bool wasGraph=graph;const bool wasPerformance=showPerformance;const bool wasMulti=showMulti;
+  const auto openedSong=multiPanel.selectedSong();const auto openedEpoch=processor.midiEpoch();
   const auto openedRevision=seenRevision;const auto openedPerformance=processor.readPerformance().raw;const auto openedMulti=processor.readMulti().raw;
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&patchActions),[safe=juce::Component::SafePointer<Editor>(this),wasPerformance,wasMulti,openedRevision,openedPerformance,openedMulti](int choice){
-   if(!safe||safe->showPerformance!=wasPerformance||safe->showMulti!=wasMulti)return;
+  // Keep this compact menu inside the right edge of the editor where possible.
+  auto anchor=patchActions.getScreenBounds();const int anchorWidth=std::max(260,anchor.getWidth());
+  anchor.setX(anchor.getRight()-anchorWidth);anchor.setWidth(anchorWidth);
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&patchActions).withTargetScreenArea(anchor),[safe=juce::Component::SafePointer<Editor>(this),wasGraph,wasPerformance,wasMulti,openedSong,openedEpoch,openedRevision,openedPerformance,openedMulti](int choice){
+   if(!safe||safe->showPerformance!=wasPerformance||safe->showMulti!=wasMulti||safe->graphIsVisible()!=wasGraph)return;
+   const bool nativeChoice=(choice>=1&&choice<=4)||choice==11||choice==12||
+    (choice>=20&&choice<=32)||choice==35||choice==36||choice==41;
+   if(nativeChoice&&(!safe->nativeToolContext()||(choice!=23&&safe->libraryBusy())))return;
    if(wasPerformance&&!wasMulti&&(choice==28||choice==29)){safe->performancePanel.patchAction(choice);return;}
    if(wasMulti&&choice>=20&&choice<=26){
+    if(choice!=23&&(safe->multiPanel.selectedSong()!=openedSong||safe->processor.midiEpoch()!=openedEpoch))return;
     if(choice==22&&safe->processor.readMulti().raw!=openedMulti){safe->append("Multi changed while menu was open | Reopen Patch Actions");return;}
     safe->multiPanel.recoveryAction(choice);return;
    }
@@ -1649,7 +1716,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
  bool graphSoundReady(bool settled=true){
   if(settled){juce::ScopedLock guard(lock);if(!received.isEmpty())return false;}
-  return showGraphWorkspace&&!showLibrary&&!showSamples&&voiceControlsReady()&&!libraryBusy()&&
+  return showGraphWorkspace&&!showLibrary&&!showSamples&&dependencyWindow&&dependencyWindow->followingHardware()&&voiceControlsReady()&&!libraryBusy()&&
    !dirty&&!processor.isNative()&&processor.hardwareLive()&&hasInput()&&hasOutput()&&
    seenMidiEpoch==processor.midiEpoch()&&(!settled||(!processor.hasOutgoingMidi()&&!processor.bridgeConnection().hasPendingUiCommands()))&&
    (!bridgeMode()||processor.isAutomationArmed());
@@ -1793,7 +1860,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  // Identity survives a pending parameter transmission or the known local
  // edit-buffer/EXIT transfer. Writability still requires full MIDI readiness.
  bool graphPerformanceIdentityReady(){
-  if(!showGraphWorkspace||showLibrary||showSamples||!showPerformance||showMulti||slotUnconfirmed||
+  if(!showGraphWorkspace||showLibrary||showSamples||!dependencyWindow||!dependencyWindow->followingHardware()||!showPerformance||showMulti||slotUnconfirmed||
      workspaceAudition.active()||monitor.active()||fxMaskUncertain||processor.isNative()||!hasInput()||!hasOutput()||
      seenMidiEpoch!=processor.midiEpoch())return false;
   const auto p=processor.readPerformance();
@@ -1929,7 +1996,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(!applied)append("Graph Performance history cancelled | Context changed or MIDI not ready");
  }
  bool graphTrackIdentityReady(){
-  if(!showGraphWorkspace||showLibrary||showSamples||!showMulti||slotUnconfirmed||monitor.active()||
+  if(!showGraphWorkspace||showLibrary||showSamples||!dependencyWindow||!dependencyWindow->followingHardware()||!showMulti||slotUnconfirmed||monitor.active()||
      workspaceAudition.active()||processor.isNative()||processor.multiRecallOwned()||seenMidiEpoch!=processor.midiEpoch()||
      !multiLive.active()||!multiAuthority())return false;
   auto m=processor.readMulti();
@@ -2736,12 +2803,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(!graphBackupReady()){graphBackupMessage("Finish the current edit, transfer or draft before managing a project backup.",true);return;}
   const auto backup=processor.readMultiBackup();
   juce::MemoryBlock expected;processor.getStateInformation(expected);const auto epoch=processor.midiEpoch();
-  juce::PopupMenu menu;
-  menu.addItem(1,backup.empty()?"Attach SYNTH ALL / patch backup (.syx)":"Replace project patch backup (.syx)");
-  menu.addItem(2,"Export attached patch backup (.syx)",!backup.empty());
-  menu.addItem(3,"Remove attached backup (local only)",!backup.empty());
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),
-   [safe=juce::Component::SafePointer<Editor>(this),expected,epoch,backup](int choice){
+  auto handle=[safe=juce::Component::SafePointer<Editor>(this),expected,epoch,backup](int choice){
     if(!safe||choice==0)return;
     if(choice==1){
      if(!safe->graphBackupReady())return;
@@ -2768,7 +2830,13 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     }else if(choice==3&&!backup.empty()){
      if(safe->applyGraphBackup({},epoch,expected))safe->graphBackupMessage("Removed the embedded patch backup. Current settings and hardware are unchanged.");
     }
-   });
+   };
+  if(backup.empty()){handle(1);return;}
+  juce::PopupMenu menu;
+  menu.addItem(1,"Replace project patch backup (.syx)");
+  menu.addItem(2,"Export attached patch backup (.syx)");
+  menu.addItem(3,"Remove attached backup (local only)");
+  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&anchor),std::move(handle));
  }
  void showMultiDependencies(){
   if(!showMulti||libraryBusy())return;
@@ -2892,7 +2960,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    if(applied){
     // Same deliberately local staging path as the legacy waveform browser.
     history.clear();dirty=false;envelope.cancelDrag();processor.stopAudition();pullVoice();latest=voice;loadParameter();
-    append("Graph: preset waveform staged locally. Use Tools > Send to Edit Buffer to apply.");
+    append("Graph: preset waveform staged locally. Use Tools > Advanced > Hardware recovery > Send to Edit Buffer to apply.");
     refreshGraphSnapshot(true);
    }
   }catch(const std::exception& e){append(e.what());}
@@ -3066,7 +3134,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  void transmit(){processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();processor.stopAudition();cancelExit();voiceDeadline=0;dirty=false;processor.disarmAutomation(true);pullVoice(); if(!hasOutput()||voice.getSize()!=239)return; try{auto b=sy85::editVoice({static_cast<const uint8_t*>(voice.getData()),voice.getSize()},static_cast<const uint8_t*>(voice.getData())[211]);if(sendMidi(juce::MidiMessage(b.data(),(int)b.size()))){processor.markHardwareReady(hasOutput());scheduleExit(sy85::RemoteExitSequence::Trigger::voiceSent);append("TX voice edit buffer queued; selected value "+juce::String((int)cutoff.getValue()));}}catch(const std::exception& e){append(e.what());}}
  void timerCallback() override {
   if(workspaceAudition.active()){tickWorkspaceAudition();return;}
-  refreshGraphSnapshot();
+  refreshGraphSnapshot();updateGraphRead();
   finishPanelTrace();
   updateStandaloneTitle();
   #if JUCE_WINDOWS
@@ -3584,6 +3652,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  dependencyWindow->setRefresh([this]{if(dependencyWindow){dependencyWindow->setLibrary(processor.library());refreshGraphSnapshot(true);}});
  dependencyWindow->setEditRoot([this]{openCurrentGraphEditor();});
  dependencyWindow->setBackupAction([this](juce::Component& anchor){showGraphBackup(anchor);});
+ dependencyWindow->setReadAction([this](juce::Component& anchor,auto action){showGraphRead(anchor,action);});
  dependencyWindow->setWaveStage([this](auto ticket,const auto& raw,int n){return stageGraphWave(ticket,raw,n);});
  dependencyWindow->setSoundEditor(
   [this](const auto& raw){return graphSoundBinding(raw);},
@@ -3612,7 +3681,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   [this](auto key,int value,bool final){updateGraphTrackDrag(key,value,final);},
   [this](auto ticket,const auto& raw,bool redo){return graphTrackHistory(ticket,raw,redo);});
  dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));});
- addAndMakeVisible(patchActions);patchActions.setButtonText("Tools");patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Undo, redo, receive, send to edit buffer, import, save and panel resizing");
+ addAndMakeVisible(patchActions);patchActions.setButtonText("Tools");patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Patch files and optional advanced tools. Select graph objects to edit.");
  for(auto* c:{&request,&send,&import,&save})c->setVisible(false);
  addChildComponent(leftDivider);addChildComponent(rightDivider);
  leftDivider.begin=[this]{leftDragStart=hardwareBrowser.getWidth();};

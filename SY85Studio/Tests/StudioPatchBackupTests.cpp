@@ -1,3 +1,4 @@
+#include "StudioCore/GraphToolsPolicy.h"
 #include "StudioCore/LegacyProject.h"
 #include "StudioCore/HierarchyPresentation.h"
 #include "StudioCore/PatchBackup.h"
@@ -31,6 +32,27 @@ static Bytes multi(){
 }
 static void add(Bytes& a,const Bytes& b){a.insert(a.end(),b.begin(),b.end());}
 int main(int argc,char** argv){
+ // Tools are contextual; graph drafts and pinned roots cannot expose native
+ // read/send/file actions. A saved root can return to hardware without MIDI.
+ {
+  using A=GraphReadAction;
+  constexpr ToolsContext live{true,true,false,true,true};
+  static_assert(nativeTools(live)&&!returnToGraph(live));
+  static_assert(graphReadAction(live,true,true,false)==A::read);
+  static_assert(graphReadAction(live,true,false,true)==A::confirmSong);
+  static_assert(graphReadAction(live,false,true,true)==A::none);
+  constexpr ToolsContext draft{true,true,true,true,true};
+  static_assert(!nativeTools(draft)&&graphReadAction(draft,true,true,true)==A::none);
+  constexpr ToolsContext pinned{true,true,false,false,true};
+  static_assert(!nativeTools(pinned)&&graphReadAction(pinned,true,true,true)==A::followHardware);
+  constexpr ToolsContext stale{true,true,false,true,false};
+  static_assert(!nativeTools(stale)&&graphReadAction(stale,true,true,true)==A::none);
+  constexpr ToolsContext report{true,false,false,true,true};
+  static_assert(returnToGraph(report)&&graphReadAction(report,true,true,true)==A::none);
+  constexpr ToolsContext advanced{false,false,false,false,false};
+  static_assert(returnToGraph(advanced)&&nativeTools(advanced)&&graphReadAction(advanced,true,true,true)==A::none);
+ }
+
  assert(argc==2);std::ifstream f(argv[1],std::ios::binary);Bytes voice((std::istreambuf_iterator<char>(f)),{});
  assert(sy85::validSessionVoice(voice));voice[30]=0;voice[31]=0;name(voice,"My Voice");
  auto live=voice;live[30]=127;name(live,"LiveEdit");

@@ -4,6 +4,7 @@
 #include "StudioCore/ArrangementPlan.h"
 #include "StudioCore/PatchBackup.h"
 #include "HierarchyPanel.h"
+#include "StudioCore/GraphToolsPolicy.h"
 
 // Standalone and plug-in share the primary, embedded graph workspace.
 // This component owns local snapshots and drafts, never device mode or MIDI.
@@ -35,10 +36,12 @@ private:
  };
  struct Panel final:juce::Component{
   juce::Label heading;
-  HierarchyAction refreshSnapshot{"Refresh"}, editRoot{"Edit root"};
+  HierarchyAction refreshSnapshot{"Refresh"}, editRoot{"Edit root"}, hardwareRead{"Read from SY85"};
   std::vector<sy85::studio::WorkspaceRoot> roots,menuRoots;
   std::optional<sy85::studio::WorkspaceRoot> pinned, nativeRoot;
   std::function<void()> onRefresh,onEditRoot;
+  std::function<void(juce::Component&,sy85::studio::GraphReadAction)> onRead;
+  bool canRead=false,canConfirm=false;int songNumber=0;
   std::function<void(juce::Component&)> onBackup;
   HierarchyAction backup{"Patch backup"}, copy{"Copy report"}, hierarchyTab{"Hierarchy"}, treeTab{"Dependency tree"}, allocationTab{"Allocation preview"};
   juce::TextEditor selection, allocationView;
@@ -80,6 +83,13 @@ private:
    editRoot.onClick=[this]{
     if(!hierarchy.hasDraft()&&matchesNativeRoot()&&onEditRoot)onEditRoot();
    };
+   hardwareRead.setTooltip("Read the physical SY85 current edit buffer into the application. No stored bank write.");
+   hardwareRead.onClick=[this]{
+    const auto action=primaryReadAction();
+    if(action==sy85::studio::GraphReadAction::followHardware){pinned.reset();if(onRefresh)onRefresh();show(View::hierarchy);}
+    else if(action!=sy85::studio::GraphReadAction::none&&onRead)onRead(hardwareRead,action);
+   };
+   addChildComponent(hardwareRead);
    addChildComponent(refreshSnapshot);addChildComponent(editRoot);
    addAndMakeVisible(heading);addChildComponent(backup);addChildComponent(copy);addChildComponent(hierarchyTab);addChildComponent(treeTab);
    addChildComponent(selection);addChildComponent(tree);addChildComponent(allocationView);addChildComponent(hierarchy);
@@ -91,6 +101,27 @@ private:
   bool matchesNativeRoot()const{
    auto picked=sy85::studio::currentWorkspaceRoot(hierarchy.project());
    return picked&&nativeRoot&&sy85::studio::sameWorkspaceRoot(*picked,*nativeRoot);
+  }
+  sy85::studio::ToolsContext toolsContext()const{
+   // Empty current snapshots also need a way to receive the first patch.
+   return {true,mode==View::hierarchy,hierarchy.hasDraft(),!pinned,
+     !hierarchy.project().active||matchesNativeRoot()};
+  }
+  sy85::studio::GraphReadAction primaryReadAction()const{
+   return sy85::studio::graphReadAction(toolsContext(),hierarchy.selection().focus==sy85::studio::Focus::root||!hierarchy.project().active,canRead,canConfirm);
+  }
+  void refreshReadAction(){
+   using A=sy85::studio::GraphReadAction;
+   const auto action=primaryReadAction();
+   const bool visible=action!=A::none;
+   if(action==A::followHardware){
+    hardwareRead.setButtonText("Follow hardware");hardwareRead.setTooltip("Return to the current hardware snapshot. No MIDI sent.");
+   }else if(action==A::confirmSong){
+    hardwareRead.setButtonText("Confirm Song "+juce::String(songNumber));hardwareRead.setTooltip("Confirm the matching Song on the physical SY85 before a live mixer read.");
+   }else if(action==A::read){
+    hardwareRead.setButtonText("Read from SY85");hardwareRead.setTooltip("Replace the current local edit buffer with a read from the physical SY85.");
+   }
+   if(hardwareRead.isVisible()!=visible){hardwareRead.setVisible(visible);resized();}
   }
   void updateActions(){
    roots=sy85::studio::workspaceRoots(hierarchy.project());
@@ -149,11 +180,12 @@ private:
    if(mode==View::tree)heading.setText("Dependency report — Tools to return to graph",juce::dontSendNotification);
    else if(mode==View::allocation)heading.setText("Allocation preview — Tools to return to graph",juce::dontSendNotification);
    else heading.setText(hierarchy.draftActive()?"Offline draft — changes are local":hierarchy.project().active?(pinned?"Saved local snapshot":matchesNativeRoot()?"Current snapshot":"Local snapshot"):"No snapshot",juce::dontSendNotification);
-   allocationView.setVisible(mode==View::allocation);hierarchy.setVisible(mode==View::hierarchy);resized();
+   allocationView.setVisible(mode==View::allocation);hierarchy.setVisible(mode==View::hierarchy);refreshReadAction();resized();
   }
   void resized()override{
    auto r=getLocalBounds().reduced(12);
-   auto top=r.removeFromTop(24);
+   auto top=r.removeFromTop(30);
+   if(hardwareRead.isVisible())hardwareRead.setBounds(top.removeFromRight(std::min(148,top.getWidth()/3)).reduced(1,1));
    heading.setBounds(top.reduced(2,0));
    hierarchy.setBounds(r);allocationView.setBounds(r);
    selection.setBounds(r.removeFromBottom(92).reduced(0,4));
@@ -178,26 +210,31 @@ public:
  }
  bool setSnapshot(sy85::studio::Project p){return !previewBusy&&panel.setSnapshot(std::move(p));}
  void setRefresh(std::function<void()> action){panel.onRefresh=std::move(action);}
- void setBackupAction(std::function<void(juce::Component&)> action){panel.onBackup=std::move(action);panel.updateActions();}
+ void setBackupAction(std::function<void(juce::Component&)> action){
+  panel.onBackup=std::move(action);panel.hierarchy.setBackupAction(panel.onBackup);panel.updateActions();
+ }
+ void setReadAction(std::function<void(juce::Component&,sy85::studio::GraphReadAction)> action){panel.onRead=std::move(action);}
+ void updateReadAction(bool canRead,bool canConfirm,int songNumber){
+  panel.canRead=!previewBusy&&canRead;panel.canConfirm=!previewBusy&&canConfirm;panel.songNumber=songNumber;panel.refreshReadAction();
+ }
+ sy85::studio::ToolsContext toolsContext()const{return panel.toolsContext();}
+ bool currentNativeTools()const{return !previewBusy&&sy85::studio::nativeTools(panel.toolsContext());}
+ bool followingHardware()const{return !previewBusy&&!panel.pinned&&!panel.hierarchy.hasDraft();}
  void setEditRoot(std::function<void()> action){panel.onEditRoot=std::move(action);panel.updateActions();}
  void addGraphActions(juce::PopupMenu& menu){
   using V=View;
-  menu.addItem(100,"Hierarchy",true,panel.mode==V::hierarchy);
-  menu.addItem(101,"Dependency report",true,panel.mode==V::tree);
-  menu.addItem(102,"Allocation preview",panel.allocationReport.isNotEmpty(),panel.mode==V::allocation);
+  if(panel.mode!=V::tree)menu.addItem(101,"Dependency report",true);
+  if(panel.mode!=V::allocation&&panel.allocationReport.isNotEmpty())menu.addItem(102,"Allocation preview",true);
   menu.addItem(103,"Copy current report",true);
-  menu.addItem(104,"Refresh local snapshot",!panel.hierarchy.hasDraft());
-  menu.addItem(105,panel.backup.getButtonText(),panel.backup.isEnabled());
+  if(!panel.hierarchy.hasDraft())menu.addItem(104,"Refresh local snapshot",true);
   // Snapshot selection is a secondary browsing operation, not graph navigation.
   juce::PopupMenu snapshots;panel.menuRoots=panel.roots;
-  snapshots.addItem(106,"Follow current hardware snapshot",!previewBusy&&!panel.hierarchy.hasDraft(),!panel.pinned);
-  snapshots.addSeparator();
+  if(panel.pinned&&!previewBusy&&!panel.hierarchy.hasDraft())snapshots.addItem(106,"Follow current hardware snapshot",true);
   for(size_t i=0;i<panel.menuRoots.size();++i){
    const auto& r=panel.menuRoots[i];
-   snapshots.addItem(int(200+i),juce::String(sy85::studio::workspaceRootLabel(r.type))+" | "+juce::String(r.name),
-     !previewBusy&&panel.hierarchy.canChooseRoot(),r.id==panel.hierarchy.project().active);
+   if(r.id!=panel.hierarchy.project().active&&!previewBusy&&panel.hierarchy.canChooseRoot())snapshots.addItem(int(200+i),juce::String(sy85::studio::workspaceRootLabel(r.type))+" | "+juce::String(r.name),true);
   }
-  menu.addSubMenu("Local snapshots",snapshots);
+  if(snapshots.getNumItems()>0)menu.addSubMenu("Local snapshots",snapshots);
  }
  bool handleGraphAction(int id,juce::Component& anchor){
   if(id>=200){
@@ -288,6 +325,7 @@ public:
  void auditioning(bool busy,juce::String message){
   const bool wasBusy=previewBusy;previewBusy=busy;
   panel.hierarchy.setAuditionBusy(busy);panel.hierarchy.setEnabled(!busy);
+  if(busy){panel.canRead=panel.canConfirm=false;panel.hardwareRead.setVisible(false);panel.resized();}
   panel.refreshSnapshot.setEnabled(!busy&&!hasDraft());
   panel.editRoot.setEnabled(!busy&&!hasDraft()&&panel.matchesNativeRoot()&&bool(panel.onEditRoot));
   panel.heading.setText(message,juce::dontSendNotification);

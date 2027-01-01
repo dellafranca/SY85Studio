@@ -170,7 +170,7 @@ class PerformancePanel final : public juce::Component {
   }else {cancelRanges();update();}
  }
 public:
- void addPatchActions(juce::PopupMenu& menu) const {menu.addItem(28,captureButton.getButtonText(),captureButton.isEnabled());menu.addItem(29,verifyButton.getButtonText(),verifyButton.isEnabled());}
+ void addPatchActions(juce::PopupMenu& menu,bool onlyAvailable=false) const {if(!onlyAvailable||captureButton.isEnabled())menu.addItem(28,captureButton.getButtonText(),captureButton.isEnabled());if(!onlyAvailable||verifyButton.isEnabled())menu.addItem(29,verifyButton.getButtonText(),verifyButton.isEnabled());}
  void patchAction(int id){auto* b=id==28?&captureButton:id==29?&verifyButton:nullptr;if(b&&b->isEnabled()&&b->onClick)b->onClick();}
 
  std::function<void(int,int)> onMonitor;

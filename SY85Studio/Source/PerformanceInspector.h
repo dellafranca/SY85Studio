@@ -13,12 +13,12 @@ public:
   juce::String name,scope,detail;
   Bytes raw;
   int layer=-1;
-  bool ranges=false,enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false;
+  bool ranges=false,enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false,canBackup=false;
  };
 private:
  Context context;
  juce::Label title,scope,detail;
- HierarchyAction back{"Details"},enable{"Layer on"},makeDraft{"Edit local draft"},save{"Save draft"},undo{"Undo"},redo{"Redo"};
+ HierarchyAction back{"Details"},enable{"Layer on"},makeDraft{"Edit local draft"},backup{"Attach patch backup..."},save{"Save draft"},undo{"Undo"},redo{"Redo"};
  std::array<juce::Label,7> labels;
  std::array<sy85::ui::FineSlider,7> sliders;
  std::array<Key,7> keys{};
@@ -30,6 +30,7 @@ private:
  }
 public:
  std::function<void()> onBack,onDraft,onSave;
+ std::function<void(juce::Component&)> onBackup;
  std::function<void(bool)> onHistory;
  std::function<void(const Bytes&,Key,int)> onParameter;
  std::function<bool(const Bytes&,Key)> onLiveBegin;
@@ -38,8 +39,10 @@ public:
   setWantsKeyboardFocus(true);
   style(title,20,true);style(scope,14,true);style(detail,13);detail.setJustificationType(juce::Justification::topLeft);
   for(auto* l:{&title,&scope,&detail})addAndMakeVisible(*l);
-  for(auto* b:{&back,&enable,&makeDraft,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
-  enable.setEmphasis(true);makeDraft.setEmphasis(true);save.setEmphasis(true);
+  for(auto* b:{&back,&enable,&makeDraft,&backup,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
+  enable.setEmphasis(true);makeDraft.setEmphasis(true);backup.setEmphasis(true);
+  backup.setTooltip("Attach a user-provided, memory-addressed SY85 backup. No MIDI writes.");
+  backup.onClick=[this]{if(context.canBackup&&onBackup)onBackup(backup);};save.setEmphasis(true);
   back.onClick=[this]{if(onBack)onBack();};makeDraft.onClick=[this]{if(onDraft)onDraft();};save.onClick=[this]{if(onSave)onSave();};
   undo.onClick=[this]{if(onHistory)onHistory(false);};redo.onClick=[this]{if(onHistory)onHistory(true);};
   undo.setTooltip("Undo edit (Ctrl+Z)");redo.setTooltip("Redo edit (Ctrl+Y)");
@@ -85,6 +88,7 @@ public:
   scope.setColour(juce::Label::textColourId,context.live?StudioLook::ready():context.draft?StudioLook::accent():StudioLook::muted());notice(context.detail);
   const bool layer=context.layer>=0,valid=sy85::pf::layout(context.raw);
   enable.setVisible(layer&&valid);enable.setButtonText(context.enabled?"Layer ON - disable":"Layer OFF - enable");enable.setEnabled(context.canSwitch);
+  backup.setVisible(context.canBackup);backup.setEnabled(context.canBackup);
   makeDraft.setVisible(!context.draft&&context.canDraft);makeDraft.setEnabled(context.canDraft);save.setVisible(context.draft);save.setEnabled(context.canSave);
   undo.setVisible(context.live||context.draft);redo.setVisible(context.live||context.draft);undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
   for(size_t j=0;j<sliders.size();++j){
@@ -121,6 +125,7 @@ public:
   auto r=getLocalBounds().reduced(12,10);auto top=r.removeFromTop(30);
   back.setVisible(false);title.setBounds(top.reduced(0,2));
   scope.setBounds(r.removeFromTop(22));detail.setBounds(r.removeFromTop(54));r.removeFromTop(4);
+  if(backup.isVisible()){backup.setBounds(r.removeFromTop(34).reduced(1,2));r.removeFromTop(4);}
   if(enable.isVisible()){enable.setBounds(r.removeFromTop(32).reduced(2));r.removeFromTop(5);}
   auto bottom=r.removeFromBottom(34);(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
   auto history=r.removeFromBottom(29);undo.setBounds(history.removeFromLeft(history.getWidth()/2).reduced(2));redo.setBounds(history.reduced(2));r.removeFromBottom(5);
