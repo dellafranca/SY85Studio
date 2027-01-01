@@ -427,3 +427,12 @@ else()
 endif()
 add_test(NAME studio_performance_parameters COMMAND SY85StudioPerformanceParameterTests)
 
+
+add_executable(SY85StudioTrackParameterTests Tests/StudioTrackParameterTests.cpp)
+target_include_directories(SY85StudioTrackParameterTests PRIVATE Source)
+if(MSVC)
+ target_compile_options(SY85StudioTrackParameterTests PRIVATE /UNDEBUG)
+else()
+ target_compile_options(SY85StudioTrackParameterTests PRIVATE -UNDEBUG)
+endif()
+add_test(NAME studio_track_parameters COMMAND SY85StudioTrackParameterTests)

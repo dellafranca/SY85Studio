@@ -89,3 +89,8 @@ physical SY85. Dev.11 JUCE/Windows build and hardware testing are pending.
   named Performance (not a stored-slot selection). Receive replaces local
   state with the hardware's reply and may clear incompatible history.
   No speculative change to the MIDI pan encoding or FX routing is made.
+
+Hardware confirmation (dev.12): the maintainer confirmed undo/redo now
+works. He also confirmed the previously established FX-send interaction
+with audible pan. Retain the verified pan mapping; stereo/dry routing
+must be configured explicitly, not silently changed by a pan edit.

@@ -202,6 +202,20 @@ public:
  bool liveSoundGestureContext()const{return panel.hierarchy.liveSoundGestureContext();}
  bool livePerformanceGestureContext(sy85::studio::PerformanceParameter key)const{return panel.hierarchy.livePerformanceGestureContext(key);}
  bool livePerformanceHistoryContext(sy85::studio::PerformanceEditTicket ticket,const sy85::studio::Bytes& raw)const{return panel.hierarchy.livePerformanceHistoryContext(ticket,raw);}
+ bool liveTrackGestureContext(sy85::studio::TrackParameter key)const{return panel.hierarchy.liveTrackGestureContext(key);}
+ bool liveTrackHistoryContext(sy85::studio::TrackEditTicket ticket,const sy85::studio::Bytes& raw)const{return panel.hierarchy.liveTrackHistoryContext(ticket,raw);}
+ void setTrackEditor(
+  std::function<std::optional<sy85::studio::TrackEditTicket>(const sy85::studio::Bytes&)> binding,
+  std::function<bool()> ready,std::function<bool(bool)> historyAvailable,std::function<bool()> historyPending,
+  std::function<bool(sy85::studio::TrackEditTicket,const sy85::studio::Bytes&,sy85::studio::TrackParameter,int)> edit,
+  std::function<bool(sy85::studio::TrackEditTicket,const sy85::studio::Bytes&,sy85::studio::TrackParameter)> begin,
+  std::function<void(sy85::studio::TrackParameter,int,bool)> value,
+  std::function<bool(sy85::studio::TrackEditTicket,const sy85::studio::Bytes&,bool)> history){
+  panel.hierarchy.onTrackBinding=std::move(binding);panel.hierarchy.onTrackReady=std::move(ready);
+  panel.hierarchy.onTrackHistoryAvailable=std::move(historyAvailable);panel.hierarchy.onTrackHistoryPending=std::move(historyPending);
+  panel.hierarchy.onTrackEdit=std::move(edit);panel.hierarchy.onTrackDragBegin=std::move(begin);
+  panel.hierarchy.onTrackDragValue=std::move(value);panel.hierarchy.onTrackHistory=std::move(history);
+ }
  void setPerformanceEditor(
   std::function<std::optional<sy85::studio::PerformanceEditTicket>(const sy85::studio::Bytes&)> binding,
   std::function<bool()> ready,

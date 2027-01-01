@@ -51,7 +51,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.12";
+static constexpr char studioDisplayVersion[]="2.0-dev.13";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -650,7 +650,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  sy85::multi::SongCatalog songCatalog;
  uint64_t songCatalogEpoch=0;
  sy85::EditHistory history;
- uint64_t graphPerformanceGeneration=0;
+ uint64_t graphPerformanceGeneration=0,graphTrackGeneration=0;
  sy85::multi::Bytes panReportExpected;juce::String panReport;uint64_t panReportEpoch=0;
  sy85::RemoteExitSequence songModeSequence;
  uint64_t songModeEpoch=0;
@@ -1509,6 +1509,8 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  std::optional<sy85::studio::SoundDrag> graphSoundDrag;
  std::optional<sy85::studio::PerformanceDrag> graphPerformanceDrag;
  std::optional<sy85::studio::PerformanceHistoryRequest> pendingGraphPerformanceHistory;
+ std::optional<sy85::studio::TrackDrag> graphTrackDrag;
+ std::optional<sy85::studio::TrackHistoryRequest> pendingGraphTrackHistory;
  sy85::studio::VoiceAudition workspaceAudition;
  uint64_t workspaceAuditionEpoch=0;
  int workspaceAuditionChannel=1;
@@ -1897,8 +1899,120 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    "History cancelled: Performance changed or MIDI did not settle.");
   if(!applied)append("Graph Performance history cancelled | Context changed or MIDI not ready");
  }
+ bool graphTrackIdentityReady(){
+  if(!showGraphWorkspace||showLibrary||showSamples||!showMulti||slotUnconfirmed||monitor.active()||
+     workspaceAudition.active()||processor.isNative()||processor.multiRecallOwned()||seenMidiEpoch!=processor.midiEpoch()||
+     !multiLive.active()||!multiAuthority())return false;
+  auto m=processor.readMulti();
+  return m.active&&sy85::multi::valid(m.raw)&&m.raw[31]==multiSong;
+ }
+ bool graphTrackReady(bool settled=true){
+  if(!graphTrackIdentityReady()||libraryBusy()||nowMs()<multiQuarantine)return false;
+  if(settled){
+   {juce::ScopedLock guard(lock);if(!received.isEmpty())return false;}
+   if(processor.hasOutgoingMidi()||processor.bridgeConnection().hasPendingUiCommands()||!multiLive.settled(processor.readMulti().raw))return false;
+  }
+  return true;
+ }
+ std::optional<sy85::studio::TrackEditTicket> graphTrackBinding(const sy85::studio::Bytes& expected,bool settled=true){
+  if(settled?!graphTrackReady():!graphTrackIdentityReady())return {};
+  std::optional<sy85::studio::TrackEditTicket> ticket;
+  const auto epoch=processor.midiEpoch();
+  processor.withMultiAuthority(epoch,[&]{
+   if(settled?!graphTrackReady():!graphTrackIdentityReady())return;
+   if(processor.readMulti().raw==expected)ticket=sy85::studio::TrackEditTicket{epoch,seenMultiRecallRevision,graphTrackGeneration};
+  });return ticket;
+ }
+ bool graphTrackHistoryAvailable(bool redo){
+  return graphTrackIdentityReady()&&!graphTrackDrag&&!pendingGraphTrackHistory&&history.can(historySnapshot(),seenMidiEpoch,redo);
+ }
+ bool graphTrackEdit(sy85::studio::TrackEditTicket ticket,const sy85::studio::Bytes& expected,sy85::studio::TrackParameter key,int value){
+  if(graphTrackDrag||pendingGraphTrackHistory)return false;
+  auto next=sy85::studio::trackMixEdit(expected,key,value);
+  if(!next)return false;if(*next==expected)return true;
+  collectGraphSoundInput();bool accepted=false;
+  processor.withMultiAuthority(ticket.epoch,[&]{
+   if(!sy85::studio::performanceTicketMatches(graphTrackBinding(expected),ticket))return;
+   if(multiPanel.onEdit)accepted=multiPanel.onEdit(expected,*next);
+  });
+  graphSoundFastRefreshUntil=nowMs()+1500;refreshGraphSnapshot(true);return accepted;
+ }
+ bool beginGraphTrackDrag(sy85::studio::TrackEditTicket ticket,const sy85::studio::Bytes& expected,sy85::studio::TrackParameter key){
+  if(graphTrackDrag||pendingGraphTrackHistory||!sy85::studio::trackMixEditable(expected,key))return false;
+  collectGraphSoundInput();bool started=false;
+  processor.withMultiAuthority(ticket.epoch,[&]{
+   if(!sy85::studio::performanceTicketMatches(graphTrackBinding(expected),ticket))return;
+   graphTrackDrag.emplace(ticket,expected,key);started=true;
+  });return started;
+ }
+ void finishGraphTrackDrag(const char* notice=nullptr){
+  if(!graphTrackDrag)return;
+  auto drag=std::move(*graphTrackDrag);graphTrackDrag.reset();
+  processor.withMultiAuthority(drag.ticket.epoch,[&]{
+   if(graphTrackGeneration==drag.ticket.selection&&seenMultiRecallRevision==drag.ticket.recall&&processor.readMulti().raw==drag.expected)
+    recordHistory(drag.initial,drag.expected,true);
+  });
+  graphSoundFastRefreshUntil=nowMs()+1500;refreshGraphSnapshot(true);
+  if(notice&&dependencyWindow)dependencyWindow->soundNotice(notice);
+ }
+ void serviceGraphTrackDrag(){
+  using namespace sy85::studio;
+  if(!graphTrackDrag)return;auto& drag=*graphTrackDrag;
+  if(!dependencyWindow||!dependencyWindow->liveTrackGestureContext(drag.key)){finishGraphTrackDrag();return;}
+  collectGraphSoundInput();
+  if(!graphTrackReady(false)||!performanceTicketMatches(graphTrackBinding(drag.expected,false),drag.ticket)){
+   finishGraphTrackDrag("Song or connection changed; remaining edits cancelled.");return;
+  }
+  if(drag.expired(nowMs())){finishGraphTrackDrag("MIDI busy; final value not staged.");return;}
+  if(drag.done()){finishGraphTrackDrag();return;}
+  if(!drag.pending)return;
+  {juce::ScopedLock guard(lock);if(!received.isEmpty())return;}
+  auto next=trackMixEdit(drag.expected,drag.key,*drag.pending);
+  if(!next){finishGraphTrackDrag("Unsupported mix value.");return;}
+  if(*next==drag.expected){drag.accepted(*next);if(drag.done())finishGraphTrackDrag();return;}
+  bool accepted=false;
+  processor.withMultiAuthority(drag.ticket.epoch,[&]{
+   if(!graphTrackReady(false)||!performanceTicketMatches(graphTrackBinding(drag.expected,false),drag.ticket))return;
+   {juce::ScopedLock guard(lock);if(!received.isEmpty())return;}
+   accepted=processor.editMulti(drag.expected,*next);
+  });
+  if(!accepted){finishGraphTrackDrag("Song changed; remaining edits cancelled.");return;}
+  drag.accepted(std::move(*next));if(drag.done())finishGraphTrackDrag();
+ }
+ void updateGraphTrackDrag(sy85::studio::TrackParameter key,int value,bool final){
+  if(!graphTrackDrag)return;
+  if(!graphTrackDrag->request(key,value,final,nowMs())){finishGraphTrackDrag("Invalid mix gesture; edit cancelled.");return;}
+  serviceGraphTrackDrag();
+ }
+ bool graphTrackHistory(sy85::studio::TrackEditTicket ticket,const sy85::studio::Bytes& expected,bool redo){
+  using namespace sy85::studio;
+  if(!graphTrackHistoryAvailable(redo))return false;
+  collectGraphSoundInput();
+  if(!performanceTicketMatches(graphTrackBinding(expected,false),ticket))return false;
+  pendingGraphTrackHistory=TrackHistoryRequest{ticket,expected,redo,nowMs()+3500};
+  serviceGraphTrackHistory();
+  if(pendingGraphTrackHistory){graphSoundFastRefreshUntil=nowMs()+3500;refreshGraphSnapshot(true);}
+  return true;
+ }
+ void serviceGraphTrackHistory(){
+  using namespace sy85::studio;
+  if(!pendingGraphTrackHistory)return;
+  const auto a=*pendingGraphTrackHistory;
+  const auto state=a.state(graphTrackBinding(a.expected,false),
+   dependencyWindow&&dependencyWindow->liveTrackHistoryContext(a.ticket,a.expected),
+   !graphTrackDrag&&history.can(a.expected,a.ticket.epoch,a.redo),graphTrackReady(),nowMs());
+  if(state==TrackHistoryRequest::State::wait)return;
+  pendingGraphTrackHistory.reset();bool accepted=false;
+  if(state==TrackHistoryRequest::State::ready)
+   processor.withMultiAuthority(a.ticket.epoch,[&]{
+    if(performanceTicketMatches(graphTrackBinding(a.expected),a.ticket))accepted=applyHistory(a.redo);
+   });
+  graphSoundFastRefreshUntil=nowMs()+1500;refreshGraphSnapshot(true);
+  if(dependencyWindow)dependencyWindow->soundNotice(accepted?(a.redo?"Redo staged for live MIDI.":"Undo staged for live MIDI."):
+    "History cancelled: Song changed or MIDI did not settle.");
+ }
  void refreshGraphSnapshot(bool force=false){
-  if(!dependencyWindow||dependencyWindow->hasDraft()||workspaceAudition.active()||graphSoundDrag||graphPerformanceDrag)return;
+  if(!dependencyWindow||dependencyWindow->hasDraft()||workspaceAudition.active()||graphSoundDrag||graphPerformanceDrag||graphTrackDrag)return;
   if(!force&&(!showGraphWorkspace||showLibrary||showSamples||dependencyWindow->soundInteracting()||nowMs()<nextGraphRefresh))return;
   const auto now=nowMs();nextGraphRefresh=now+(now<graphSoundFastRefreshUntil?100:1000);
   // Only local host-state capture and graph import. No requests or mode changes.
@@ -2094,7 +2208,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   }
   if(!belongs||juce::Component::getCurrentlyModalComponent()!=nullptr)return false;
   if(showGraphWorkspace&&!showLibrary&&!showSamples){
-   if(undo||redo){if(dependencyWindow&&!graphSoundDrag&&!graphPerformanceDrag)dependencyWindow->graphHistory(redo);return true;}
+   if(undo||redo){if(dependencyWindow&&!graphSoundDrag&&!graphPerformanceDrag&&!graphTrackDrag)dependencyWindow->graphHistory(redo);return true;}
    return false; // graph navigation never operates the hardware browser
   }
   if(undo||redo)return applyHistory(redo);
@@ -2157,6 +2271,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   songModeSequence.cancel(songModeEpoch==processor.midiEpoch()&&hasOutput(),[this](bool pressed){return sendSongMode(pressed);});
  }
  void disconnectMulti(){
+  ++graphTrackGeneration;graphTrackDrag.reset();pendingGraphTrackHistory.reset();
   history.clear();panReportExpected.clear();panReport.clear();
   autoSongScanPending=false;autoMultiSyncPending=false;
   if(showMulti)forgetMonitor();
@@ -2418,6 +2533,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(intent==ReadIntent::verify&&((multiLive.active()&&!multiLive.settled(saved.raw))||processor.bridgeConnection().hasPendingUiCommands()||processor.hasOutgoingMidi())){
    multiPanel.notify("Mixer edits still queued | Wait, then Verify again");return;
   }
+  ++graphTrackGeneration;graphTrackDrag.reset();pendingGraphTrackHistory.reset();
   panReportExpected.clear();panReport.clear();
   // Request does NOT select a Song. The user must select the same Song on the synth.
   multiEpoch=processor.midiEpoch();if(intent!=ReadIntent::verify)multiLive.reset();multiSong=song;multiIntent=intent;
@@ -2564,7 +2680,8 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(multiDeadline&&nowMs()>multiDeadline){
    disconnectMulti();multiPanel.notify("Multi receive timed out | Check Song, device number and MIDI connection.");append("Multi read timed out");
   }
-  if(multiLive.active()&&!multiDeadline){
+  serviceGraphTrackDrag();
+  if(multiLive.active()&&!multiDeadline&&(!showGraphWorkspace||graphPerformanceInputClear())){
    const bool current=processor.withMultiAuthority(multiEpoch,[&]{
     auto raw=processor.readMulti().raw;
     multiLive.flush(raw,3,[this](const Bytes& b){if(sy85::suppressMonitorLevel(monitor,true,b))return true; if(!(monitor.active()?temporary(b):sendMidi(juce::MidiMessage(b.data(),int(b.size())))))return false;
@@ -2576,7 +2693,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    });
    if(!current||!multiLive.active()){disconnectMulti();multiPanel.notify("MIDI send or mixer authority failed | Local mixer retained; receive or apply again");}
   }
-  refreshMulti();if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();
+  serviceGraphTrackHistory();refreshMulti();if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();
  }
  void showMultiDependencies(){
   if(!showMulti||libraryBusy())return;
@@ -2902,7 +3019,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    using MR=sy85::multi::ProjectRestore::Result;
    const auto [revision,result,proof]=processor.multiRecallStatus();
    if(revision!=seenMultiRecallRevision){
-    seenMultiRecallRevision=revision;if(result!=MR::none){autoSongScanPending=false;autoMultiSyncPending=false;}
+    seenMultiRecallRevision=revision;++graphTrackGeneration;graphTrackDrag.reset();pendingGraphTrackHistory.reset();if(result!=MR::none){autoSongScanPending=false;autoMultiSyncPending=false;}
     if(result==MR::pending){multiLive.reset();multiPanel.clearConfirmation();multiPanel.notify("Restoring saved Song | Please wait");hardwareBrowser.setMessage("Restoring saved Song and mixer");}
     else if(result==MR::verified&&proof){
      if(auto raw=processor.takeMultiRecallProof()){
@@ -3391,6 +3508,15 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   [this](auto ticket,const auto& raw,auto key){return beginGraphPerformanceDrag(ticket,raw,key);},
   [this](auto key,int value,bool final){updateGraphPerformanceDrag(key,value,final);},
   [this](auto ticket,const auto& raw,bool redo){return graphPerformanceHistory(ticket,raw,redo);});
+ dependencyWindow->setTrackEditor(
+  [this](const auto& raw){return graphTrackBinding(raw,false);},
+  [this]{return !pendingGraphTrackHistory&&graphTrackReady();},
+  [this](bool redo){return graphTrackHistoryAvailable(redo);},
+  [this]{return pendingGraphTrackHistory.has_value();},
+  [this](auto ticket,const auto& raw,auto key,int value){return graphTrackEdit(ticket,raw,key,value);},
+  [this](auto ticket,const auto& raw,auto key){return beginGraphTrackDrag(ticket,raw,key);},
+  [this](auto key,int value,bool final){updateGraphTrackDrag(key,value,final);},
+  [this](auto ticket,const auto& raw,bool redo){return graphTrackHistory(ticket,raw,redo);});
  dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));});
  addAndMakeVisible(patchActions);patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Undo, redo, receive, send to edit buffer, import, save and panel resizing");
  for(auto* c:{&request,&send,&import,&save})c->setVisible(false);

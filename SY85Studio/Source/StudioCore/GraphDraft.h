@@ -4,6 +4,7 @@
 #include "WorkspaceNavigation.h"
 #include "SoundParameters.h"
 #include "PerformanceParameters.h"
+#include "TrackParameters.h"
 #include <deque>
 #include <string_view>
 
@@ -117,7 +118,29 @@ public:
    t.instrument=target;return true;
   });
  }
+ bool editTrackParameter(Id id,uint64_t revision,TrackParameter key,int value,uint64_t expected){
+  const auto spec=trackMixSpec(key);
+  return change(expected,"Edited "+std::string(spec?spec->name:"Track parameter"),[&](Graph& g){
+   const auto* node=g.find(id);const auto* a=g.get<Arrangement>(id);
+   if(id!=current_.active||!node||!a||node->revision!=revision)return fail("Arrangement selection changed.");
+   const auto* raw=trackMixSource(g,id);
+   if(!raw)return fail("No matching native Multi mixer.");
+   auto next=trackMixEdit(*raw,key,value);
+   if(!next||*next==*raw)return fail("Unsupported or unchanged track parameter.");
+   auto revised=*a;auto& t=revised.tracks[size_t(key.track)];
+   if(key.field==mu::Field::enabled){if(value&&!t.instrument)return fail("Assign an Instrument before enabling.");t.enabled=value!=0;}
+   if(key.field==mu::Field::volume)t.volume=uint8_t(value);
+   auto origin=node->origin;origin.native=std::move(*next);
+   constexpr std::string_view suffix=" | Local track mix edit";
+   if(!origin.locator.ends_with(suffix)){origin.locator.resize(std::min(origin.locator.size(),maxText-suffix.size()));origin.locator+=suffix;}
+   return g.replace(id,revision,node->name,revised,std::move(origin))||fail("Could not update Track.");
+  });
+ }
  bool enableTrack(size_t index,bool enabled,uint64_t expected){
+  if(index<16&&trackMixSource(current_.graph,current_.active)){
+   const auto* n=current_.graph.find(current_.active);
+   return editTrackParameter(n->id,n->revision,{int(index),mu::Field::enabled},enabled?1:0,expected);
+  }
   return track(index,expected,enabled?"Enabled track":"Disabled track",[&](Graph&,Track& t){
    if(enabled&&!t.instrument)return fail("Assign an Instrument before enabling.");
    t.enabled=enabled;return true;
