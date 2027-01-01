@@ -197,20 +197,24 @@ private:
  juce::Viewport viewport;
  bool previewBusy=false;
  GraphSessionPanel session;
+ juce::Viewport sessionViewport;
 public:
  DependencyWorkspace(){
   viewport.setViewedComponent(&panel,false);
   viewport.setScrollBarsShown(true,false);
-  addAndMakeVisible(viewport);addChildComponent(session);
+  addAndMakeVisible(viewport);sessionViewport.setViewedComponent(&session,false);
+  sessionViewport.setScrollBarsShown(true,false);addChildComponent(sessionViewport);
  }
- ~DependencyWorkspace()override{viewport.setViewedComponent(nullptr,false);}
+ ~DependencyWorkspace()override{viewport.setViewedComponent(nullptr,false);sessionViewport.setViewedComponent(nullptr,false);}
  void resized()override{
   viewport.setBounds(getLocalBounds());
   const int height=std::max(650,getHeight());
   const int bar=height>getHeight()?viewport.getScrollBarThickness():0;
   panel.setSize(std::max(1,getWidth()-bar),height);
   auto r=getLocalBounds().reduced(8);const int width=std::min(660,r.getWidth());
-  session.setBounds(r.removeFromRight(width));
+  sessionViewport.setBounds(r.removeFromRight(width));
+  const int sessionHeight=std::max(630,sessionViewport.getHeight());
+  session.setSize(std::max(1,width-(sessionHeight>sessionViewport.getHeight()?sessionViewport.getScrollBarThickness():0)),sessionHeight);
  }
  bool setSnapshot(sy85::studio::Project p){return !previewBusy&&panel.setSnapshot(std::move(p));}
  void setRefresh(std::function<void()> action){panel.onRefresh=std::move(action);}
@@ -223,7 +227,16 @@ public:
  std::optional<sy85::studio::GraphEditTarget> editSessionTarget(bool instrument)const{return panel.hierarchy.editSessionTarget(instrument);}
  std::pair<int,bool> editSessionLayer()const{return panel.hierarchy.editSessionLayer();}
  GraphSessionPanel& sessionEditor(){return session;}
- void showSession(bool visible){session.setVisible(visible);if(visible){resized();session.toFront(true);session.grabKeyboardFocus();}}
+ void showSession(bool visible){if(!visible)session.suspend();sessionViewport.setVisible(visible);if(visible){resized();sessionViewport.setViewPosition(0,0);sessionViewport.toFront(true);session.grabKeyboardFocus();}}
+ void updateKeys(const std::array<bool,128>& keys,const std::array<uint32_t,3>& events){panel.hierarchy.updateKeys(keys,events);}
+ void setGraphPreview(
+  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&)> sound,
+  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int)> performance,
+  std::function<bool(sy85::studio::TrackEditTicket,const sy85::studio::Bytes&,int)> track,
+  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int,int,int)> range){
+  panel.hierarchy.onSoundPreview=std::move(sound);panel.hierarchy.onPerformancePreview=std::move(performance);
+  panel.hierarchy.onTrackPreview=std::move(track);panel.hierarchy.onPerformanceKeyRange=std::move(range);
+ }
  uint64_t storedReadVisit()const{return panel.hierarchy.storedReadVisit();}
  std::optional<sy85::studio::dep::Slot> missingStoredPatchTarget(bool instrument)const{return panel.hierarchy.missingStoredPatchTarget(instrument);}
  void setReadAction(std::function<void(juce::Component&,sy85::studio::GraphReadAction)> action){panel.onRead=std::move(action);}

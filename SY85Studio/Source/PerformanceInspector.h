@@ -1,6 +1,7 @@
 #pragma once
 #include "HierarchyCard.h"
 #include "FineSlider.h"
+#include "PerformanceRangeView.h"
 #include "MusicalValues.h"
 #include "StudioCore/PerformanceParameters.h"
 #include <functional>
@@ -13,7 +14,7 @@ public:
   juce::String name,scope,detail;
   Bytes raw;
   int layer=-1;
-  bool canModeProbe=false,ranges=false,enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false,canBackup=false,canReadStored=false,readStoredEnabled=false,readingStored=false;
+  bool canModeProbe=false,ranges=false,showKeyMap=true,canPreview=false,enabled=false,writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false,canBackup=false,canReadStored=false,readStoredEnabled=false,readingStored=false;
  };
 private:
  Context context;
@@ -22,6 +23,7 @@ private:
  std::array<juce::Label,7> labels;
  std::array<sy85::ui::FineSlider,7> sliders;
  std::array<Key,7> keys{};
+ sy85::ui::PerformanceRangeView keyMap;
  bool updating=false,dragging=false,liveDrag=false,started=false;
  static void style(juce::Label& l,float size,bool bold=false){
   l.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
@@ -36,11 +38,18 @@ public:
  std::function<void(const Bytes&,Key,int)> onParameter;
  std::function<bool(const Bytes&,Key)> onLiveBegin;
  std::function<void(Key,int,bool)> onLiveValue;
+ std::function<void(const Bytes&,int,int,int)> onKeyRange;
+ std::function<bool(const Bytes&,int)> onPreview;
  PerformanceInspector(){
   setWantsKeyboardFocus(true);
   style(title,20,true);style(scope,14,true);style(detail,13);detail.setJustificationType(juce::Justification::topLeft);
   for(auto* l:{&title,&scope,&detail})addAndMakeVisible(*l);
   for(auto* b:{&back,&enable,&makeDraft,&modeProbe,&readStored,&backup,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
+  addChildComponent(keyMap);keyMap.setDeferredRange(true);
+  keyMap.onRange=[this](int layer,int low,int high){
+   if(context.writable&&onKeyRange){auto b=context.raw;onKeyRange(b,layer,low,high);}
+  };
+  keyMap.onAudition=[this](int note){if(context.canPreview&&onPreview&&onPreview(context.raw,note))keyMap.showPreview(note);};
   enable.setEmphasis(true);makeDraft.setEmphasis(true);backup.setEmphasis(true);
   backup.setTooltip("Attach a user-provided, memory-addressed SY85 backup. No MIDI writes.");
   modeProbe.onClick=[this]{if(context.canModeProbe&&onModeProbe)onModeProbe();};
@@ -75,8 +84,9 @@ public:
  }
  bool interacting()const{
   auto* focused=juce::Component::getCurrentlyFocusedComponent();
-  return dragging||(focused&&isParentOf(focused)&&dynamic_cast<juce::TextEditor*>(focused));
+  return keyMap.interacting()||dragging||(focused&&isParentOf(focused)&&dynamic_cast<juce::TextEditor*>(focused));
  }
+ void updateKeys(const std::array<bool,128>& keys,const std::array<uint32_t,3>& events){if(keyMap.isShowing())keyMap.updateKeys(keys,events);}
  void notice(juce::String message){detail.setText(message,juce::dontSendNotification);detail.setTooltip(message);}
  void setContext(Context c){
   using namespace sy85::studio;
@@ -92,6 +102,8 @@ public:
   scope.setText(context.scope,juce::dontSendNotification);
   scope.setColour(juce::Label::textColourId,context.live?StudioLook::ready():context.draft?StudioLook::accent():StudioLook::muted());notice(context.detail);
   const bool layer=context.layer>=0,valid=sy85::pf::layout(context.raw);
+  keyMap.setVisible(context.showKeyMap&&context.ranges&&valid);
+  keyMap.setAuditionEnabled(context.canPreview);keyMap.setSnapshot(context.raw,!context.writable);
   enable.setVisible(layer&&valid);enable.setButtonText(context.enabled?"Layer ON - disable":"Layer OFF - enable");enable.setEnabled(context.canSwitch);
   readStored.setVisible(context.canReadStored);readStored.setEnabled(context.readStoredEnabled);
   readStored.setButtonText(context.readingStored?"Reading from SY85...":"Read from SY85");
@@ -136,8 +148,14 @@ public:
   if(readStored.isVisible()){readStored.setBounds(r.removeFromTop(34).reduced(1,2));r.removeFromTop(4);}
   if(backup.isVisible()){backup.setBounds(r.removeFromTop(34).reduced(1,2));r.removeFromTop(4);}
   if(enable.isVisible()){enable.setBounds(r.removeFromTop(32).reduced(2));r.removeFromTop(5);}
-  auto bottom=r.removeFromBottom(34);if(modeProbe.isVisible())modeProbe.setBounds(bottom.removeFromLeft(bottom.getWidth()/2).reduced(2));(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
+  if(modeProbe.isVisible()||makeDraft.isVisible()||save.isVisible()){
+   auto bottom=r.removeFromBottom(34);if(modeProbe.isVisible())modeProbe.setBounds((makeDraft.isVisible()||save.isVisible()?bottom.removeFromLeft(bottom.getWidth()/2):bottom).reduced(2));(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
+  }
   auto history=r.removeFromBottom(29);undo.setBounds(history.removeFromLeft(history.getWidth()/2).reduced(2));redo.setBounds(history.reduced(2));r.removeFromBottom(5);
+  if(keyMap.isVisible()){
+   const int h=std::clamp(r.getHeight()-4*26,100,150);
+   keyMap.setBounds(r.removeFromBottom(std::min(h,r.getHeight())).reduced(0,2));
+  }
   const int count=context.layer>=0?(context.ranges?4:5):7,rowHeight=std::clamp(r.getHeight()/count,26,38);
   for(size_t j=0;j<sliders.size();++j)if(sliders[j].isVisible()){
    auto row=r.removeFromTop(rowHeight);labels[j].setBounds(row.removeFromLeft(std::min(151,row.getWidth()*46/100)).reduced(1,2));

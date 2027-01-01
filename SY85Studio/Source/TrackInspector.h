@@ -16,12 +16,12 @@ public:
   juce::String name,scope,detail,summary;
   Bytes raw;
   int track=-1;
-  bool writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false;
+  bool writable=false,live=false,draft=false,canDraft=false,canSave=false,canUndo=false,canRedo=false,canSwitch=false,canPreview=false;
  };
 private:
  Context context;
  juce::Label title,scope,detail,summary;
- HierarchyAction back{"Details"},enabled{"Track on"},panMode{"Patch pan"},fxSource{"Patch FX"},dry1{"Dry 1"},dry2{"Dry 2"},
+ HierarchyAction back{"Details"},preview{"Preview"},enabled{"Track on"},panMode{"Patch pan"},fxSource{"Patch FX"},dry1{"Dry 1"},dry2{"Dry 2"},
   makeDraft{"Edit local draft"},save{"Save draft"},undo{"Undo"},redo{"Redo"};
  std::array<juce::Label,5> labels;
  std::array<sy85::ui::FineSlider,5> sliders;
@@ -38,6 +38,7 @@ private:
 public:
  std::function<void()> onBack,onDraft,onSave;
  std::function<void(bool)> onHistory;
+ std::function<void(const Bytes&,int)> onPreview;
  std::function<void(const Bytes&,Key,int)> onParameter;
  std::function<bool(const Bytes&,Key)> onLiveBegin;
  std::function<void(Key,int,bool)> onLiveValue;
@@ -46,10 +47,12 @@ public:
   style(title,20,true);style(scope,14,true);style(detail,13);style(summary,13);
   detail.setJustificationType(juce::Justification::topLeft);summary.setJustificationType(juce::Justification::topLeft);
   for(auto* l:{&title,&scope,&detail,&summary})addAndMakeVisible(*l);
-  for(auto* b:{&back,&enabled,&panMode,&fxSource,&dry1,&dry2,&makeDraft,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
+  for(auto* b:{&back,&preview,&enabled,&panMode,&fxSource,&dry1,&dry2,&makeDraft,&save,&undo,&redo}){b->setWantsKeyboardFocus(true);addAndMakeVisible(*b);}
   makeDraft.setEmphasis(true);save.setEmphasis(true);enabled.setEmphasis(true);
   back.onClick=[this]{if(onBack)onBack();};makeDraft.onClick=[this]{if(onDraft)onDraft();};save.onClick=[this]{if(onSave)onSave();};
   undo.onClick=[this]{if(onHistory)onHistory(false);};redo.onClick=[this]{if(onHistory)onHistory(true);};
+  preview.setTooltip("Play a short note on this track's MIDI channel. No patch changes.");
+  preview.onClick=[this]{if(context.canPreview&&onPreview)onPreview(context.raw,context.track);};
   enabled.onClick=[this]{click(Field::enabled,!value(Field::enabled));};
   panMode.onClick=[this]{click(Field::pan,value(Field::pan)==32?std::max(-31,(sy85::multi::wire(context.raw,context.track,5)&63)-32):32);};
   fxSource.onClick=[this]{click(Field::sendSource,!value(Field::sendSource));};
@@ -92,7 +95,7 @@ public:
   scope.setColour(juce::Label::textColourId,context.live?StudioLook::ready():context.draft?StudioLook::accent():StudioLook::muted());
   notice(context.detail);summary.setText(context.summary,juce::dontSendNotification);
   const bool track=context.track>=0&&context.track<mu::parts&&mu::valid(context.raw);
-  summary.setVisible(!track);
+  summary.setVisible(!track);preview.setVisible(track);preview.setEnabled(context.canPreview);
   for(auto* b:{&enabled,&panMode,&fxSource,&dry1,&dry2})b->setVisible(track);
   undo.setVisible(context.live||context.draft);redo.setVisible(context.live||context.draft);undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
   makeDraft.setVisible(!context.draft);makeDraft.setEnabled(context.canDraft);save.setVisible(context.draft);save.setEnabled(context.canSave);
@@ -125,7 +128,7 @@ public:
  }
  void resized()override{
   auto r=getLocalBounds().reduced(12,10);auto top=r.removeFromTop(30);
-  back.setVisible(false);title.setBounds(top.reduced(0,2));scope.setBounds(r.removeFromTop(22));
+  back.setVisible(false);if(preview.isVisible())preview.setBounds(top.removeFromRight(86).reduced(2));title.setBounds(top.reduced(0,2));scope.setBounds(r.removeFromTop(22));
   detail.setBounds(r.removeFromTop(context.track>=0?56:42));
   auto bottom=r.removeFromBottom(34);(context.draft?save:makeDraft).setBounds(bottom.reduced(2));
   auto h=r.removeFromBottom(29);undo.setBounds(h.removeFromLeft(h.getWidth()/2).reduced(2));redo.setBounds(h.reduced(2));

@@ -224,6 +224,21 @@ public:
    return g.replace(id,revision,node->name,revised,std::move(origin))||fail("Could not update Instrument.");
   });
  }
+ bool editPerformanceKeyRange(Id id,uint64_t revision,int layerIndex,int low,int high,uint64_t expected){
+  return change(expected,"Edited keyboard split",[&](Graph& g){
+   const auto* node=g.find(id);const auto* inst=g.get<Instrument>(id);
+   if(!node||!inst||node->revision!=revision||!reachableInstrument(id)||layerIndex<0||size_t(layerIndex)>=inst->layers.size())return fail("Instrument selection changed.");
+   if(!editable(g,id))return false;
+   auto* raw=performanceMixSource(g,id);if(!raw)return fail("No supported Performance data.");
+   auto next=performanceKeyRangeEdit(*raw,layerIndex,low,high);
+   if(!next||*next==*raw)return fail("Invalid or unchanged split.");
+   auto revised=*inst;auto& l=revised.layers[size_t(layerIndex)];l.low=uint8_t(low);l.high=uint8_t(high);
+   auto origin=node->origin;origin.native=std::move(*next);
+   constexpr std::string_view suffix=" | Local parameter edit";
+   if(!origin.locator.ends_with(suffix)){origin.locator.resize(std::min(origin.locator.size(),maxText-suffix.size()));origin.locator+=suffix;}
+   return g.replace(id,revision,node->name,revised,std::move(origin))||fail("Could not update keyboard split.");
+  });
+ }
  bool assignLayer(Id id,size_t index,Id target,uint64_t expected){
   return layer(id,index,expected,"Assigned Sound",[&](Graph& g,Layer& l){
    if(target&&!g.get<Sound>(target))return fail("Choose an existing Sound.");

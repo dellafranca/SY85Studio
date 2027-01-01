@@ -127,6 +127,23 @@ int main(){
  assert(rangeDraft.editPerformanceParameter(inst,rev,low,60,rangeDraft.generation()));
  assert(rangeDraft.project().graph.get<Instrument>(inst)->layers[0].low==60);
  assert(rangeDraft.undo(rangeDraft.generation())&&rangeDraft.project().graph.get<Instrument>(inst)->layers[0].low==0);
+ // Whole-band split changes preserve every other byte, and both endpoints
+ // undo together. Also check disjoint intervals in both directions.
+ auto narrow=performanceKeyRangeEdit(raw,0,12,24);assert(narrow);
+ auto moved=performanceKeyRangeEdit(*narrow,0,70,85);assert(moved&&pf::liveDifference(*narrow,*moved));
+ assert(performanceKeyRangeEdit(*moved,0,12,24)==narrow);
+ assert(!performanceKeyRangeEdit(raw,1,12,24)); // disabled layer
+ assert(!performanceKeyRangeEdit(raw,4,12,24)&&!performanceKeyRangeEdit(raw,0,70,60));
+ for(size_t j=0;j<raw.size();++j)if(j!=pf::layerOffset(0)+12&&j!=pf::layerOffset(0)+13&&j!=raw.size()-2)assert((*moved)[j]==raw[j]);
+ GraphDraft bandDraft(*p);
+ assert(!bandDraft.editPerformanceKeyRange(inst,rev+1,0,12,24,bandDraft.generation()));
+ assert(bandDraft.editPerformanceKeyRange(inst,rev,0,12,24,bandDraft.generation()));
+ auto bandRev=bandDraft.project().graph.find(inst)->revision;
+ assert(bandDraft.editPerformanceKeyRange(inst,bandRev,0,70,85,bandDraft.generation()));
+ auto layer=bandDraft.project().graph.get<Instrument>(inst)->layers[0];
+ assert(layer.low==70&&layer.high==85&&bandDraft.project().graph.find(inst)->origin.native==*moved);
+ assert(bandDraft.undo(bandDraft.generation())&&bandDraft.project().graph.find(inst)->origin.native==*narrow);
+ assert(bandDraft.redo(bandDraft.generation())&&bandDraft.project().graph.find(inst)->origin.native==*moved);
  Project many=*p;Arrangement a;a.tracks[0]={inst,true,1,127};a.tracks[1]={inst,false,2,100};
  many.active=*many.graph.add("Arrangement",a);
  assert(!nativePerformanceRoot(HierarchyView(many)));

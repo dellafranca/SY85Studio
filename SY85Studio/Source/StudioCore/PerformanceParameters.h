@@ -68,6 +68,20 @@ inline std::optional<Bytes> performanceMixEdit(std::span<const uint8_t> raw,Perf
   return next;
  }catch(...){return {};}
 }
+// Whole keyboard band edits form one valid native transaction. Move the
+// safe endpoint first when the new interval lies beyond the old interval.
+inline std::optional<Bytes> performanceKeyRangeEdit(std::span<const uint8_t> raw,int layer,int low,int high){
+ using F=sy85::pf::Field;
+ if(low<0||high>127||low>high||!sy85::pf::layerUiEditable(raw,layer,false))return {};
+ try{
+  Bytes next(raw.begin(),raw.end());
+  if(low>sy85::pf::value(next,layer,F::noteHigh))next=sy85::pf::change(next,layer,F::noteHigh,high);
+  next=sy85::pf::change(next,layer,F::noteLow,low);
+  next=sy85::pf::change(next,layer,F::noteHigh,high);
+  if(!sy85::pf::liveDifference(raw,next))return {};
+  return next;
+ }catch(...){return {};}
+}
 inline const Bytes* performanceMixSource(const Graph& graph,Id instrument){
  const auto* n=graph.find(instrument);
  // Missing Voice backups do not invalidate the Performance mix bytes.

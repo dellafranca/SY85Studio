@@ -332,6 +332,7 @@ class HierarchyPanel final : public juce::Component {
    const auto& t=a->tracks[mixerTrack];c.name="Track "+juce::String(mixerTrack+1)+" / CH "+juce::String(int(t.channel));
    c.detail=juce::String(sy85::studio::presentation::shortName(view,t.instrument))+" | "+status;
    c.canSwitch=c.writable&&(t.instrument||t.enabled);
+   c.canPreview=ready&&t.enabled&&bool(onTrackPreview);
   }
   trackInspector.setContext(std::move(c));trackInspector.setVisible(true);trackInspector.toFront(false);
  }
@@ -366,6 +367,7 @@ class HierarchyPanel final : public juce::Component {
   const bool ready=c.live&&onPerformanceReady&&onPerformanceReady();
   const bool queued=c.live&&onPerformanceHistoryPending&&onPerformanceHistoryPending();
   c.writable=raw&&!busy&&(ready||(draft&&!shared));
+  c.canPreview=ready&&bool(onPerformancePreview);
   c.canSwitch=c.writable&&performanceLayer>=0&&b.layer&&(b.layer->sound||b.layer->enabled);
   c.canDraft=raw&&!draft&&!busy;c.canSave=draft&&!busy;
   c.canModeProbe=raw&&canModeProbe(true);
@@ -424,7 +426,7 @@ class HierarchyPanel final : public juce::Component {
   c.canBackup=!raw&&canResolve(b.sound);
   c.canCopy=draft&&shared&&layerChosen()&&b.layer.has_value()&&!busy&&view.project().graph.usedBy(b.instrument).size()<=1;
   c.canModeProbe=raw&&canModeProbe(false);
-  c.canAudition=!busy&&canAuditionNow()&&!voiceAuditionCandidate(view).empty();
+  c.canAudition=!busy&&((c.live&&bool(onSoundPreview))||(canAuditionNow()&&!voiceAuditionCandidate(view).empty()));
   c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(false));
   c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(true));
   c.canSave=draft&&!busy;
@@ -636,6 +638,11 @@ class HierarchyPanel final : public juce::Component {
 public:
  std::function<void(const Project&,bool)> onDraftChanged;
  std::function<void(sy85::studio::Bytes)> onAudition;
+ std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&)> onSoundPreview;
+ std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int)> onPerformancePreview;
+ std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int,int,int)> onPerformanceKeyRange;
+ std::function<bool(sy85::studio::TrackEditTicket,const sy85::studio::Bytes&,int)> onTrackPreview;
+ void updateKeys(const std::array<bool,128>& keys,const std::array<uint32_t,3>& events){performanceInspector.updateKeys(keys,events);}
  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int)> onWaveStage;
  std::function<std::optional<sy85::studio::SoundEditTicket>(const sy85::studio::Bytes&)> onSoundBinding;
  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int,int)> onSoundEdit;
@@ -734,6 +741,10 @@ public:
     auto expected=*raw;onWaveStage(*ticket,expected,n);
    }
   };
+  trackInspector.onPreview=[this](const auto& raw,int track){
+   if(!draft&&!fileBusy&&!auditionBusy&&trackContext()&&trackTicket&&mixerTrack==track&&onTrackPreview)
+    if(!onTrackPreview(*trackTicket,raw,track))trackInspector.notice("Preview unavailable; wait for live MIDI.");
+  };
   trackInspector.onBack=[this]{mixerTrack=-2;refresh();};
   trackInspector.onDraft=[this]{if(!draft&&!fileBusy)startDraft(view.project());};
   trackInspector.onSave=[this]{saveDraft();};
@@ -741,6 +752,19 @@ public:
   trackInspector.onParameter=[this](const auto& raw,auto key,int value){trackEdited(raw,key,value);};
   trackInspector.onLiveBegin=[this](const auto& raw,auto key){return beginTrackDrag(raw,key);};
   trackInspector.onLiveValue=[this](auto key,int value,bool final){if(onTrackDragValue)onTrackDragValue(key,value,final);};
+  performanceInspector.onKeyRange=[this](const auto& expected,int layer,int low,int high){
+   using namespace sy85::studio;
+   if(fileBusy||auditionBusy||!performanceContext()||!showPerformanceRanges)return;
+   const auto b=view.branch();const auto* n=view.node(b.instrument);const auto* raw=performanceMixSource(view.project().graph,b.instrument);
+   if(!n||!raw||*raw!=expected){refresh();return;}
+   if(draft){const bool ok=draft->editPerformanceKeyRange(b.instrument,n->revision,layer,low,high,draft->generation());finishEdit(ok);performanceInspector.notice(juce::String(draft->message()));}
+   else if(performanceTicket&&nativePerformanceRoot(view)&&onPerformanceKeyRange){
+    if(!onPerformanceKeyRange(*performanceTicket,expected,layer,low,high)){refreshPerformanceInspector();performanceInspector.notice("Split not changed; wait for verified live MIDI.");}
+   }
+  };
+  performanceInspector.onPreview=[this](const auto& raw,int note){
+   return !draft&&!fileBusy&&!auditionBusy&&performanceContext()&&performanceTicket&&onPerformancePreview&&onPerformancePreview(*performanceTicket,raw,note);
+  };
   performanceInspector.onBack=[this]{performanceLayer=-2;refresh();};
   performanceInspector.onDraft=[this]{if(!draft&&!fileBusy)startDraft(view.project());};
   performanceInspector.onSave=[this]{saveDraft();};
@@ -752,7 +776,15 @@ public:
   soundInspector.onDraft=[this]{if(!draft&&!fileBusy)startDraft(view.project());};
   soundInspector.onCopy=[this]{if(draft&&!fileBusy&&layerChosen())editAction(1);};
   performanceInspector.onModeProbe=[this]{if(canModeProbe(true)&&modeProbeAction)modeProbeAction(true);};
-  soundInspector.onAudition=[this]{if(canModeProbe(false)&&modeProbeAction){modeProbeAction(false);return;}if(!auditionBusy&&!fileBusy&&canAuditionNow()){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
+  soundInspector.onAudition=[this]{
+   if(canModeProbe(false)&&modeProbeAction){modeProbeAction(false);return;}
+   if(liveSoundGestureContext()&&onSoundPreview){
+    const auto* raw=sy85::studio::soundParameterSource(view.project().graph,view.branch().sound);
+    if(raw&&!onSoundPreview(*soundTicket,*raw))soundInspector.notice("Preview unavailable; wait for live MIDI.");
+    return;
+   }
+   if(!auditionBusy&&!fileBusy&&canAuditionNow()){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}
+  };
   soundInspector.onSave=[this]{saveDraft();};
   soundInspector.onHistory=[this](bool redoAction){soundHistory(redoAction);};
   soundInspector.onLiveBegin=[this](const auto& raw,int index){return beginSoundDrag(raw,index);};

@@ -107,3 +107,36 @@ parameter names, checksums, and recent transmitted packets. Paste this
 report into the test conversation. Do not reapply the original recovery
 file blindly. Return to the original Song manually and verify the mixer
 before starting another session.
+
+## Studio 2.0-dev.23 — preview and keyboard mapping
+
+The graph is the workspace. Reuse the legacy graphical keyboard mapper
+instead of presenting only separate low/high note values.
+
+- In a verified live Song, select an enabled Track and click **Preview**
+  to hear a short note on its MIDI channel. A verified current standalone
+  Sound also has a **Preview** action. These do not change any patch data.
+- Start **Edit live on SY85** for a resolved Performance. The contextual
+  editor shows all four coloured layer ranges aligned with a playable
+  keyboard. Drag an edge to adjust a split, or the body to move its range.
+  Shift-drag for fine adjustment. Double-click an edge and play or click a
+  key to learn that endpoint. Ctrl-double-click resets the range.
+- Each live range gesture is one undo/redo entry. The paired endpoints
+  are validated together, and any hardware delta is ordered so no
+  intermediate range has its low note above its high note.
+- Click the keyboard to hear that note; change **Preview velocity** to
+  test the layer velocity response. A Sound edit session likewise has
+  a playable keyboard. Release notes before returning to the Song.
+- On a root Performance's Layer **Key / vel** inspector, the same
+  mapper is available. A standalone verified live Performance applies
+  a split on release, through the native guarded editor. Draft mapping
+  is local and atomic. Archived mappings are read-only; an unverified
+  reference cannot send a preview or change a patch.
+- Return to Song still uses exact buffer and mixer verification. An edited
+  copy is saved locally; it is not automatically assigned or stored in a
+  hardware bank.
+
+The old hardware editors remain available during feature migration.
+Next parity work includes graphical filter/amp/pitch envelopes, fuller
+effects editing and routing, mute/solo and richer browser audition,
+waveform/sample tooling, and explicit assignment/commit workflows.

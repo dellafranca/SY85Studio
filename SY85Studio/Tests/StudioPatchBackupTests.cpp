@@ -128,7 +128,7 @@ int main(int argc,char** argv){
   using P=GraphEditSession::Phase;using F=sy85::pf::Field;
   auto ss=frame("SS",68,0,0);ss[37]=mu[31];m::checksum(ss);
   auto changed=mu;m::put(changed,0,2,101);m::checksum(changed);
-  for(bool perf:{false,true})for(int failure=0;failure<9;++failure){
+  for(bool perf:{false,true})for(int failure=0;failure<(perf?10:9);++failure){
    GraphEditSession session;
    auto stored=perf?pfStored:voice;
    auto original=perf?pfLive:live;
@@ -137,14 +137,14 @@ int main(int argc,char** argv){
    if(perf)original=pf::changeCommon(original,0,72);
    const auto slot=*dep::address(stored);
    assert(session.begin({slot,stored,perf?Bytes{}:pfStored},mu,100));
-   int writes=0,backups=0,kept=0,closeReads=0;bool exercised=false;
+   int writes=0,backups=0,kept=0,closeReads=0,splitStep=0;bool exercised=false;
    Bytes physical=original;
    auto send=[&](const Bytes& b){
     assert(sy85::allowedBridgeTx(b));
     if(b.size()==239||b.size()==pf::wireSize){assert(b[30]==127&&b[31]==0&&backups==1);physical=b;++writes;}
     else if(b.size()==11&&b[4]==2){
      bool found=false;for(auto& p:sy85::parameters)if(p.number==128*b[6]+b[7]){sy85::updateParameter(physical,p,b[9]);found=true;break;}assert(found);++writes;
-    }else if(b.size()==11&&b[4]==1){auto f=pf::parseLive(b);assert(f);pf::putWire(physical,pf::liveFields[f->field],f->value);pf::checksum(physical);++writes;}
+    }else if(b.size()==11&&b[4]==1){auto f=pf::parseLive(b);assert(f);pf::putWire(physical,pf::liveFields[f->field],f->value);pf::checksum(physical);assert(pf::layout(physical));++writes;}
     return true;
    };
    auto backup=[&](const Bytes& b){assert(b==original);++backups;return failure!=2;};
@@ -159,6 +159,26 @@ int main(int argc,char** argv){
      case P::captureReply:assert(session.receive(original,now));break;
      case P::stageReply:assert(physical==candidate);assert(session.receive(failure==3?original:physical,now));break;
      case P::live:
+      if(failure==9&&session.editing()){
+       assert(perf);
+       if(physical!=session.desired())break;
+       if(splitStep==0){
+        assert(session.keyRange(0,12,24));assert(!session.keyRange(2,12,24));++splitStep;
+       }else if(splitStep==1){
+        auto before=session.desired();assert(session.beginGesture(before));
+        assert(session.keyRange(0,65,80)&&session.keyRange(0,70,85));session.endGesture();++splitStep;
+       }else if(splitStep==2){
+        assert(pf::value(physical,0,F::noteLow)==70&&pf::value(physical,0,F::noteHigh)==85);
+        assert(session.history(false));++splitStep;
+       }else if(splitStep==3){
+        assert(pf::value(physical,0,F::noteLow)==12&&pf::value(physical,0,F::noteHigh)==24);
+        assert(session.history(true));++splitStep;
+       }else{
+        assert(pf::value(physical,0,F::noteLow)==70&&pf::value(physical,0,F::noteHigh)==85);
+        assert(session.close(now));++splitStep;
+       }
+       break;
+      }
       if(!exercised&&session.editing()){
        exercised=true;assert(session.desired()==candidate&&session.beginGesture(candidate));
        if(perf){assert(session.perf({-1,0},64)&&session.perf({-1,0},57));}
@@ -186,8 +206,9 @@ int main(int argc,char** argv){
      default:break;
     }
    }
-   assert(!session.active()&&session.verified()==(failure==0||failure==7));
-   if(failure==0||failure==7){assert(physical==original&&backups==1&&kept==1&&writes>=3&&session.restored());}
+   assert(!session.active()&&session.verified()==(failure==0||failure==7||failure==9));
+   if(failure==0||failure==7||failure==9){assert(physical==original&&backups==1&&kept==1&&writes>=3&&session.restored());}
+   if(failure==9)assert(splitStep==5&&closeReads==1&&writes>=10);
    if(failure==7){assert(closeReads==2&&session.readbackReport().find("Close read-only retries: 1")!=std::string::npos);}
    if(failure==4||failure==8){
     assert(closeReads==3&&writes==2&&!kept&&!session.restored());

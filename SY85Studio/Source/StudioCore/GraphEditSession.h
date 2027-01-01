@@ -162,6 +162,9 @@ public:
   auto b=performanceMixEdit(desired_,key,value);
   return b&&pf::liveDifference(desired_,*b)&&setDesired(std::move(b));
  }
+ bool keyRange(int layer,int low,int high){
+  return performance()&&editing()&&setDesired(performanceKeyRangeEdit(desired_,layer,low,high));
+ }
  bool canHistory(bool redo)const{return editing()&&!dragging_&&(redo?cursor_+1<history_.size():cursor_>0);}
  bool history(bool redo){if(!canHistory(redo))return false;if(redo)++cursor_;else --cursor_;desired_=history_[cursor_];return true;}
  bool close(uint64_t now){if(!editing())return false;endGesture();closing_=true;deadline=now+5000;return true;}
