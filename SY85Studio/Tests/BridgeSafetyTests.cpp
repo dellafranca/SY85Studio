@@ -33,7 +33,20 @@ int main(int argc,char** argv){
   CHECK(!allowedBridgeTx(edit));
   edit=editVoice(b,65,d);edit[100]^=1;CHECK(!allowedBridgeTx(edit));
  }
- auto req=requestVoice();req[28]=0;CHECK(!allowedBridgeTx(req));
+ auto req=requestVoice();req[28]=0;CHECK(allowedBridgeTx(req));
+ // Exact addressed reads are supported, not arbitrary addresses or writes.
+ for(int bank=0;bank<4;++bank)for(int program=0;program<64;++program){
+  using namespace sy85::multi::dependencies;
+  for(auto kind:{Kind::voice,Kind::performance}){
+   const Slot target{kind,bank,program};auto r=storedRequest(target);
+   CHECK(!r.empty()==readableSlot(target));
+   if(r.empty())continue;
+   CHECK(allowedBridgeTx(r));CHECK(r[28]==bank*3&&r[29]==program);
+   auto wrong=r;wrong[15]=1;CHECK(!allowedBridgeTx(wrong));
+   wrong=r;wrong[28]=1;CHECK(!allowedBridgeTx(wrong));
+   wrong=r;wrong[2]=0;CHECK(!allowedBridgeTx(wrong));
+  }
+ }
  CHECK(allowedBridgeTx(sds::request(0,0)));
  for(auto c:{0x7d,0x7e,0x7f})CHECK(allowedBridgeTx(std::vector<uint8_t>{240,126,0,uint8_t(c),0,247}));
  CHECK(!allowedBridgeTx(std::vector<uint8_t>{240,126,0,1,0,247}));

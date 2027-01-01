@@ -213,6 +213,9 @@ public:
  void setBackupAction(std::function<void(juce::Component&)> action){
   panel.onBackup=std::move(action);panel.hierarchy.setBackupAction(panel.onBackup);panel.updateActions();
  }
+ void setStoredReadAction(std::function<sy85::studio::StoredReadStatus(sy85::studio::dep::Slot)> status,
+  std::function<void(sy85::studio::dep::Slot,bool)> action){panel.hierarchy.setStoredReadAction(std::move(status),std::move(action));}
+ std::optional<sy85::studio::dep::Slot> storedPatchTarget(bool instrument)const{return panel.hierarchy.storedPatchTarget(instrument);}
  void setReadAction(std::function<void(juce::Component&,sy85::studio::GraphReadAction)> action){panel.onRead=std::move(action);}
  void updateReadAction(bool canRead,bool canConfirm,int songNumber){
   panel.canRead=!previewBusy&&canRead;panel.canConfirm=!previewBusy&&canConfirm;panel.songNumber=songNumber;panel.refreshReadAction();

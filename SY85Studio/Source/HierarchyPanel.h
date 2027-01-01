@@ -6,6 +6,7 @@
 #include "TrackInspector.h"
 #include "WaveformBrowser.h"
 #include "StudioCore/GraphInspectorNavigation.h"
+#include "StudioCore/GraphStoredPatch.h"
 #include "StudioCore/HierarchyView.h"
 #include "StudioCore/WorkspaceNavigation.h"
 #include "StudioCore/GraphDraft.h"
@@ -29,6 +30,21 @@ class HierarchyPanel final : public juce::Component {
  HierarchyAction edit{"Edit local draft"}, open{"Open draft"}, save{"Save draft"}, discard{"Discard draft"}, undo{"Undo"}, redo{"Redo"};
  HierarchyAction audition{"Audition on SY85"}, soundParameters{"Parameters"}, resolveBackup{"Attach patch backup..."};
  std::function<void(juce::Component&)> onBackup;
+ std::function<sy85::studio::StoredReadStatus(sy85::studio::dep::Slot)> storedReadStatus;
+ std::function<void(sy85::studio::dep::Slot,bool)> readStoredAction;
+ template<class Context> void addStoredRead(Context& c,bool instrument){
+  if(draft||fileBusy||auditionBusy||!storedReadStatus||!readStoredAction)return;
+  if(auto target=sy85::studio::selectedStoredPatch(view,instrument)){
+   auto status=storedReadStatus(*target);
+   c.canReadStored=status.offered;c.readStoredEnabled=status.enabled;c.readingStored=status.pending;
+   if(status.offered)c.detail=juce::String(status.message.empty()?
+     "Read the referenced internal patch without changing hardware mode.":status.message);
+  }
+ }
+ void readStored(bool instrument){
+  if(!draft&&!fileBusy&&!auditionBusy&&readStoredAction)
+   if(auto target=sy85::studio::selectedStoredPatch(view,instrument))readStoredAction(*target,instrument);
+ }
  std::function<bool()> auditionAvailable;
  bool canAuditionNow()const{return bool(onAudition)&&(!auditionAvailable||auditionAvailable());}
  SoundInspector soundInspector;
@@ -352,6 +368,7 @@ class HierarchyPanel final : public juce::Component {
   juce::String description=performanceLayer<0?"Instrument mix":juce::String(sy85::studio::presentation::shortName(view,b.sound));
   c.detail=description+" | "+(!raw?juce::String("Performance data missing. Attach a memory-addressed patch backup to inspect it.") : draft?(shared?"Shared Instrument. Make track independent in Details.":"Local mix only; no MIDI."):
    c.live?(queued?"History queued; waiting for MIDI.":ready?"Live mix; no bank write.":"Waiting for MIDI; history can be queued."):"Read-only Performance; edit a local draft.");
+  if(!raw)addStoredRead(c,true);
   performanceInspector.setContext(std::move(c));performanceInspector.setVisible(true);performanceInspector.toFront(false);
  }
  void performanceEdited(const sy85::studio::Bytes& expected,sy85::studio::PerformanceParameter key,int value){
@@ -415,6 +432,7 @@ class HierarchyPanel final : public juce::Component {
    c.detail=raw?"Read-only data for this Sound. Start a draft to edit without switching hardware modes.":
     c.canBackup?"This Sound is referenced, but its actual Voice data is missing. Attach its patch backup. No other Voice will be opened.":"No matching normal Voice data. Import and assign a backed-up Sound in a draft.";
   }
+  if(!raw)addStoredRead(c,false);
   soundInspector.setPopup(soundPopup);
   soundInspector.setContext(std::move(c));
   soundInspector.setVisible(true);soundInspector.toFront(false);
@@ -656,6 +674,13 @@ public:
  void soundNotice(juce::String message){if(soundInspector.isVisible())soundInspector.notice(message);else if(performanceInspector.isVisible())performanceInspector.notice(message);else if(trackInspector.isVisible())trackInspector.notice(message);}
 
  void setBackupAction(std::function<void(juce::Component&)> action){onBackup=std::move(action);refresh();}
+ void setStoredReadAction(std::function<sy85::studio::StoredReadStatus(sy85::studio::dep::Slot)> status,
+  std::function<void(sy85::studio::dep::Slot,bool)> action){storedReadStatus=std::move(status);readStoredAction=std::move(action);refresh();}
+ std::optional<sy85::studio::dep::Slot> storedPatchTarget(bool instrument)const{
+  if(draft||fileBusy||auditionBusy)return {};
+  if(instrument?!performanceInspector.isShowing():!soundInspector.isShowing())return {};
+  return sy85::studio::selectedStoredPatch(view,instrument);
+ }
  void setAudition(std::function<void(sy85::studio::Bytes)> action,std::function<bool()> available){onAudition=std::move(action);auditionAvailable=std::move(available);refresh();}
  void setAuditionBusy(bool busy){
   auditionBusy=busy;audition.setButtonText(busy?"Audition in progress...":"Audition on SY85");
@@ -671,6 +696,7 @@ public:
   auto resolve=[this](juce::Component& anchor){if(!draft&&!fileBusy&&!auditionBusy&&onBackup)onBackup(anchor);};
   resolveBackup.onClick=[this,resolve]{resolve(resolveBackup);};
   soundInspector.onBackup=resolve;performanceInspector.onBackup=resolve;
+  soundInspector.onReadStored=[this]{readStored(false);};performanceInspector.onReadStored=[this]{readStored(true);};
   style(soundParameters);addChildComponent(soundParameters);soundParameters.setEmphasis(true);
   soundParameters.onClick=[this]{focus(Focus::sound);};
   addChildComponent(soundInspector);addChildComponent(performanceInspector);addChildComponent(trackInspector);addChildComponent(waveInspector);

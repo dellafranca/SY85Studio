@@ -63,3 +63,5 @@ The portable regression suite covers popup geometry, preference migration,
 and selecting a missing/archived Sound inside an Arrangement while an
 unrelated live Voice is cached. Windows rendering, native compilation and
 physical MIDI behaviour are acceptance tests for the connected machine.
+
+For the direct stored-patch read test, see [dev.18](Studio2-StoredPatchRead.md).

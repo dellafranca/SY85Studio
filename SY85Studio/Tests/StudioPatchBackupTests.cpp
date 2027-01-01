@@ -3,6 +3,7 @@
 #include "StudioCore/HierarchyPresentation.h"
 #include "StudioCore/PatchBackup.h"
 #include "StudioCore/GraphInspectorNavigation.h"
+#include "StudioCore/GraphStoredPatch.h"
 #include "StudioCore/PerformanceParameters.h"
 #include "StudioCore/TrackParameters.h"
 #include "BridgeSafety.h"
@@ -57,6 +58,19 @@ int main(int argc,char** argv){
  assert(sy85::validSessionVoice(voice));voice[30]=0;voice[31]=0;name(voice,"My Voice");
  auto live=voice;live[30]=127;name(live,"LiveEdit");
  auto pfStored=performance(0,0),pfLive=performance(127,0),mu=multi();
+ const dep::Slot voiceSlot{dep::Kind::voice,0,0},pfSlot{dep::Kind::performance,0,0};
+ assert(dep::matchesStoredReply(voice,voiceSlot)&&dep::matchesStoredReply(pfStored,pfSlot));
+ assert(!dep::matchesStoredReply(live,voiceSlot)&&!dep::addressedPatchFrame(live));
+ assert(!dep::matchesStoredReply(voice,pfSlot)&&!dep::matchesStoredReply(voice,voiceSlot,1));
+ auto invalid=voice;invalid[211]^=1;assert(!dep::matchesStoredReply(invalid,voiceSlot));
+ auto other=voice;other[31]=1;m::checksum(other);assert(!dep::matchesStoredReply(other,voiceSlot));
+ assert(dep::addressedPatchFrame(other)&&!sy85::allowedBridgeTx(other));
+ assert(dep::patchDumpFrame(live)&&!dep::addressedPatchFrame(live));
+ auto fresh=dep::appendStoredReply({},voice,voiceSlot);assert(fresh&&*fresh==voice);
+ assert(!dep::appendStoredReply(*fresh,voice,voiceSlot)&&!dep::appendStoredReply(*fresh,other,voiceSlot));
+ auto combined=dep::appendStoredReply(*fresh,pfStored,pfSlot);assert(combined&&dep::validArchive(*combined));
+ assert(dep::missingStoredSlot({},voiceSlot)&&!dep::missingStoredSlot(*fresh,voiceSlot));
+
  Bytes backup;add(backup,voice);add(backup,pfStored);add(backup,voice);
  auto summary=patchBackupSummary(backup);assert(summary&&summary->records==3&&summary->slots==2&&summary->ambiguous==0);
  assert(!sy85::allowedBridgeTx(backup));assert(!dep::importBackup(live));
@@ -73,6 +87,7 @@ int main(int argc,char** argv){
   auto prior=preserveLegacyProject(before),p=preserveLegacyProject(after);assert(prior&&p);
   if(mode==1){
    HierarchyView unresolved(*prior);assert(unresolved.selectLayer(0));
+   assert(selectedStoredPatch(unresolved,false)==voiceSlot);
    auto b=unresolved.branch();auto* missing=unresolved.node(b.sound);assert(missing&&missing->origin.unresolved&&missing->origin.native.empty());
    assert(shortName(unresolved,b.sound).find("(factory)")!=std::string::npos);
    assert(assetStatus(unresolved,b.sound)=="Factory name only - unverified");
@@ -81,7 +96,8 @@ int main(int argc,char** argv){
    auto layer=v.branch();assert(v.name(layer.sound)=="My Voice");
    assert(v.node(layer.sound)->origin.native==voice&&!v.node(layer.sound)->origin.unresolved);
    assert(assetStatus(v,layer.sound)=="Archived candidate - unverified");
-   assert(v.selectLayer(1));auto alias=v.branch().sound;
+   assert(selectedStoredPatch(v,false)==voiceSlot);
+   assert(v.selectLayer(1));assert(!selectedStoredPatch(v,false));auto alias=v.branch().sound;
    assert(v.node(alias)->origin.unresolved&&v.node(alias)->origin.native.size()==pf::layerStride);
    assert(shortName(v,alias).find("(factory)")!=std::string::npos&&v.node(alias)->origin.native!=voice);
   }
@@ -94,7 +110,11 @@ int main(int argc,char** argv){
    assert(inspectorPages(unresolved).front()==InspectorPage::sound);
    assert(unresolved.focusedId()==missing&&!soundParameterSource(unresolved.project().graph,missing));
    assert(!nativeSoundRoot(unresolved));
+   assert(selectedStoredPatch(unresolved,false)==voiceSlot);
+   assert(!selectedStoredPatch(unresolved,true));
    assert(unresolved.project()==*prior);
+   assert(unresolved.selectTrack(1));
+   assert(selectedStoredPatch(unresolved,true)==pfSlot&&!selectedStoredPatch(unresolved,false));
    HierarchyView v(*p);assert(nativeMultiRoot(v)&&inspectorPages(v).front()==InspectorPage::track);
    assert(v.selectTrack(0)&&v.name(v.branch().instrument)=="My Voice");
    v.focus(Focus::sound);
@@ -107,9 +127,11 @@ int main(int argc,char** argv){
    assert(v.selectTrack(1)&&v.name(v.branch().instrument)=="My Combo");
    assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::instrument,InspectorPage::details}));
    assert(v.selectLayer(0)&&v.name(v.branch().sound)=="My Voice");
+   assert(selectedStoredPatch(v,false)==voiceSlot&&selectedStoredPatch(v,true)==pfSlot);
   }
   if(mode==0){HierarchyView v(*p);assert(v.name(v.branch().sound)=="LiveEdit");
    assert(inspectorPages(v).front()==InspectorPage::sound&&nativeSoundRoot(v));
+   assert(!selectedStoredPatch(v,false)&&!selectedStoredPatch(v,true));
    v.focus(Focus::waveform);assert(inspectorPages(v).front()==InspectorPage::waveform&&!nativeSoundRoot(v));
   }
   assert(mayReplacePatchBackup(after,after,{},true,false)); // remove metadata only

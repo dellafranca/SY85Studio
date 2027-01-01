@@ -5,6 +5,7 @@
 #include "EffectsWire.h"
 #include "Multi.h"
 #include "DeviceInfo.h"
+#include "StoredPatchRead.h"
 namespace sy85 {
 // Only commands already emitted by the verified editor. No bank/store or SDS upload.
 inline bool allowedBridgeTx(std::span<const uint8_t> b) noexcept {
@@ -23,6 +24,7 @@ inline bool allowedBridgeTx(std::span<const uint8_t> b) noexcept {
   const auto device=uint8_t(b[2]&15);
   auto same=[&](const auto& v){return b.size()==v.size() && std::equal(b.begin(),b.end(),v.begin());};
   if(b[2]==(0x20|device)) {
+   if(multi::dependencies::isStoredRequest(b))return true;
    if(same(requestVoice(device))||same(pf::request(device))||same(songsetup::request(device))||same(info::systemRequest(device)))return true;
    for(int song=0;song<multi::songs;++song)if(same(multi::request(song,device)))return true;
    return false;

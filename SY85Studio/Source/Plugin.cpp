@@ -52,7 +52,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.17";
+static constexpr char studioDisplayVersion[]="2.0-dev.18";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1598,6 +1598,16 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  bool showGraphWorkspace=true;
  juce::MemoryBlock graphSnapshotBytes;
  bool graphSnapshotValid=false;
+ struct StoredPatchRead {
+  sy85::studio::dep::Slot slot;
+  bool instrument=false;
+  uint64_t epoch=0,deadline=0;
+  juce::MemoryBlock expected;
+ };
+ std::optional<StoredPatchRead> storedPatchRead;
+ std::optional<sy85::studio::dep::Slot> storedReadLastSlot;
+ uint64_t storedReadAfter=0,storedReadLastEpoch=0;
+ std::string storedReadMessage;
  uint64_t nextGraphRefresh=0,graphSoundFastRefreshUntil=0;
  std::optional<sy85::studio::SoundDrag> graphSoundDrag;
  std::optional<sy85::studio::PerformanceDrag> graphPerformanceDrag;
@@ -2298,7 +2308,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
      ||processor.hasOutgoingMidi()||processor.bridgeConnection().hasPendingUiCommands()||!hasInput()||!hasOutput())return false;
   return hardwareBrowser.navigateShortcut(code==juce::KeyPress::leftKey?-1:1);
  }
- bool editBusy() const{return workspaceAudition.active()||processor.recallBusy()||nowMs()<fxBulkUntil||deferredBrowse.active()||explicitMultiPending||infoStep>=0||previewLayer>=0||sdsActive()||multiDeadline||voiceDeadline||performanceDeadline||slotReadDue||pendingPfLoad||exitSequence.busy()||songModeSequence.busy()||songCatalog.active()||pendingBrowseSong>=0||setupProbeDeadline||nowMs()<readQuarantineUntil;}
+ bool editBusy() const{return storedPatchRead.has_value()||workspaceAudition.active()||processor.recallBusy()||nowMs()<fxBulkUntil||deferredBrowse.active()||explicitMultiPending||infoStep>=0||previewLayer>=0||sdsActive()||multiDeadline||voiceDeadline||performanceDeadline||slotReadDue||pendingPfLoad||exitSequence.busy()||songModeSequence.busy()||songCatalog.active()||pendingBrowseSong>=0||setupProbeDeadline||nowMs()<readQuarantineUntil;}
  bool libraryBusy() const{return monitor.active()||editBusy();}
  bool browserBusy()const{return editBusy()||(monitor.active()&&!showPerformance);}
  void refreshLibrary(){librarian.setContext(!slotUnconfirmed&&(showPerformance?sy85::pf::validRaw(processor.readPerformance().raw):voice.getSize()==239),libraryBusy());hardwareBrowser.setContext(hasInput()&&hasOutput(),browserBusy(),libraryBusy());}
@@ -2777,6 +2787,95 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   }
   serviceGraphTrackHistory();refreshMulti();if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();
  }
+ sy85::studio::StoredReadStatus graphStoredReadStatus(sy85::studio::dep::Slot slot){
+  using namespace sy85::multi::dependencies;
+  sy85::studio::StoredReadStatus status;
+  if(!graphIsVisible()||!dependencyWindow->followingHardware()||(!showMulti&&!showPerformance)||
+     !missingStoredSlot(processor.readMultiBackup(),slot))return status;
+  status.offered=true;
+  status.pending=storedPatchRead&&storedPatchRead->slot==slot;
+  status.enabled=!storedPatchRead&&nowMs()>=storedReadAfter&&graphBackupReady()&&
+    (showMulti?graphTrackReady():graphPerformanceReady());
+  if(status.pending)status.message="Reading "+slotName(slot)+" (no mode change or memory write)...";
+  else if(storedReadLastSlot==slot&&storedReadLastEpoch==processor.midiEpoch()&&!storedReadMessage.empty())
+   status.message=storedReadMessage;
+  else if(!status.enabled)status.message="Wait for a verified, idle MIDI connection to read "+slotName(slot)+".";
+  else status.message="Read "+slotName(slot)+" directly from the connected SY85. No memory write.";
+  return status;
+ }
+ bool storedReadCurrent(const StoredPatchRead& pending){
+  if(!graphIsVisible()||!dependencyWindow->followingHardware()||processor.midiEpoch()!=pending.epoch||
+     dependencyWindow->storedPatchTarget(pending.instrument)!=pending.slot||
+     !(showMulti?graphTrackIdentityReady():graphPerformanceIdentityReady()))return false;
+  juce::MemoryBlock current;processor.getStateInformation(current);
+  return current==pending.expected;
+ }
+ void finishStoredRead(std::string reason,bool refresh=true){
+  if(!storedPatchRead)return;
+  const auto pending=std::move(*storedPatchRead);storedPatchRead.reset();
+  storedReadAfter=std::max(nowMs()+1200,pending.deadline+600);
+  storedReadLastSlot=pending.slot;storedReadLastEpoch=pending.epoch;
+  storedReadMessage=std::move(reason);
+  append("Stored patch read | "+juce::String(storedReadMessage));
+  if(refresh&&dependencyWindow){dependencyWindow->refreshSoundReadiness();updateGraphRead();}
+ }
+ void startStoredRead(sy85::studio::dep::Slot slot,bool instrument){
+  using namespace sy85::multi::dependencies;
+  if(!graphStoredReadStatus(slot).enabled||dependencyWindow->storedPatchTarget(instrument)!=slot)return;
+  juce::MemoryBlock expected;processor.getStateInformation(expected);
+  if(!graphSnapshotValid||expected!=graphSnapshotBytes){
+   storedReadLastSlot=slot;storedReadLastEpoch=processor.midiEpoch();
+   storedReadMessage="Graph snapshot changed. Check the selection and press Read again.";
+   refreshGraphSnapshot(true);return;
+  }
+  auto request=storedRequest(slot);
+  if(request.empty())return;
+  const auto epoch=processor.midiEpoch();
+  storedReadLastSlot.reset();storedReadMessage.clear();
+  storedPatchRead=StoredPatchRead{slot,instrument,epoch,nowMs()+3000,std::move(expected)};
+  bool sent=false;
+  auto action=[&]{if(storedReadCurrent(*storedPatchRead))sent=sendMidi(juce::MidiMessage(request.data(),int(request.size())));};
+  if(showMulti)processor.withMultiAuthority(epoch,action);
+  else processor.withPatchAuthority(epoch,true,action);
+  if(!sent){finishStoredRead("Patch request could not be sent. Try again.");return;}
+  append("TX stored patch read | "+juce::String(slotName(slot))+" | "+juce::String::toHexString(request.data(),int(request.size()),1).toUpperCase());
+  dependencyWindow->refreshSoundReadiness();updateGraphRead();
+ }
+ void tickStoredRead(){
+  if(!storedPatchRead)return;
+  if(!storedReadCurrent(*storedPatchRead))finishStoredRead("Read cancelled: graph, patch or MIDI connection changed.");
+  else if(nowMs()>=storedPatchRead->deadline)finishStoredRead("No matching stored-patch reply. Stop playback, check MIDI, then retry or attach a backup.");
+ }
+ bool consumeStoredPatchReply(std::span<const uint8_t> raw){
+  using namespace sy85::multi::dependencies;
+  if(!addressedPatchFrame(raw)){
+   // A requested stored slot must not be substituted with an edit-buffer
+   // dump. No edit-buffer read can be active during this transaction.
+   if(storedPatchRead&&patchDumpFrame(raw)){append("RX unexpected edit-buffer dump during stored patch read ignored");return true;}
+   return false;
+  }
+  // Addressed dumps never enter the native edit-buffer path, even on
+  // timeout, mode changes, unsolicited dumps or wrong addresses.
+  if(!storedPatchRead||nowMs()>=storedPatchRead->deadline||!matchesStoredReply(raw,storedPatchRead->slot)){
+   append("RX unmatched stored patch dump ignored | "+juce::String::toHexString(raw.data(),32,1).toUpperCase()+
+    " | "+juce::String(int(raw.size()))+" bytes");return true;
+  }
+  if(!storedReadCurrent(*storedPatchRead)){finishStoredRead("Read cancelled: graph or connection changed.");return true;}
+  auto next=appendStoredReply(processor.readMultiBackup(),raw,storedPatchRead->slot);
+  if(!next){finishStoredRead("Stored patch archive conflict or limit. Existing backup retained.");return true;}
+  const auto pending=std::move(*storedPatchRead);storedPatchRead.reset();
+  storedReadAfter=nowMs()+400;storedReadLastSlot.reset();storedReadMessage.clear();
+  if(!graphBackupReady()||!processor.replaceGraphBackup(std::move(*next),pending.epoch,pending.expected)){
+   storedReadLastSlot=pending.slot;storedReadLastEpoch=pending.epoch;
+   storedReadMessage="Project changed during patch read. Existing backup retained.";
+   append(juce::String(storedReadMessage));dependencyWindow->refreshSoundReadiness();return true;
+  }
+  append("RX stored patch | "+juce::String(slotName(pending.slot))+" | "+juce::String(patchName(raw)).trim()+" | exact address and checksum verified; local archive only");
+  multiPanel.setBackup(processor.readMultiBackup());
+  if(showMulti)refreshMulti();
+  nextGraphRefresh=0;refreshGraphSnapshot(true);updateGraphRead();
+  return true;
+ }
  bool graphBackupReady(){
   return showGraphWorkspace&&!showLibrary&&!showSamples&&dependencyWindow&&!dependencyWindow->hasDraft()&&
    !libraryBusy()&&!graphSoundDrag&&!graphPerformanceDrag&&!graphTrackDrag&&!pendingGraphPerformanceHistory&&!pendingGraphTrackHistory;
@@ -3131,6 +3230,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  void transmit(){processor.resetPerformanceProof();dirty=false;envelope.cancelDrag();processor.stopAudition();cancelExit();voiceDeadline=0;dirty=false;processor.disarmAutomation(true);pullVoice(); if(!hasOutput()||voice.getSize()!=239)return; try{auto b=sy85::editVoice({static_cast<const uint8_t*>(voice.getData()),voice.getSize()},static_cast<const uint8_t*>(voice.getData())[211]);if(sendMidi(juce::MidiMessage(b.data(),(int)b.size()))){processor.markHardwareReady(hasOutput());scheduleExit(sy85::RemoteExitSequence::Trigger::voiceSent);append("TX voice edit buffer queued; selected value "+juce::String((int)cutoff.getValue()));}}catch(const std::exception& e){append(e.what());}}
  void timerCallback() override {
   if(workspaceAudition.active()){tickWorkspaceAudition();return;}
+  tickStoredRead();
   refreshGraphSnapshot();updateGraphRead();
   finishPanelTrace();
   updateStandaloneTitle();
@@ -3197,7 +3297,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    if(processor.managedMidi()){juce::MidiBuffer incoming;processor.drainSysEx(incoming);for(const auto meta:incoming)handleIncomingMidiMessage(nullptr,meta.getMessage());}
    juce::StringArray copy;juce::Array<juce::MidiMessage> frames;{juce::ScopedLock guard(lock);copy.swapWith(pending);frames.swapWith(received);}
    for(auto& s:copy)append(s);
-   for(auto& m:frames){if(consumeInfo(m))continue;if(m.isSysEx())receiveMulti({m.getRawData(),size_t(m.getRawDataSize())});else if(multiLive.active()||multiDeadline||songCatalog.active()||songModeSequence.busy()||pendingBrowseSong>=0||setupProbeDeadline){disconnectMulti();multiPanel.notify("External bank/program selection | Read cancelled; select matching Song and receive again");}}
+   for(auto& m:frames){if(consumeInfo(m))continue;if(m.isSysEx()){const auto raw=std::span<const uint8_t>(m.getRawData(),size_t(m.getRawDataSize()));if(!consumeStoredPatchReply(raw))receiveMulti(raw);}else if(multiLive.active()||multiDeadline||songCatalog.active()||songModeSequence.busy()||pendingBrowseSong>=0||setupProbeDeadline){disconnectMulti();multiPanel.notify("External bank/program selection | Read cancelled; select matching Song and receive again");}}
    bridgeStatus.setText(hasInput()&&hasOutput()?"MIDI connected | Multi":"MIDI unavailable | Multi",juce::dontSendNotification);
    patchStatus.setText(multiLive.active()?"Live Multi editing":"Local Multi mixer",juce::dontSendNotification);
    patchStatus.setColour(juce::Label::textColourId,multiLive.active()?StudioLook::ready():StudioLook::accent());
@@ -3224,6 +3324,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     continue;
    }
    try {auto raw=m.getRawData();
+    if(consumeStoredPatchReply({raw,size_t(m.getRawDataSize())}))continue;
     voiceEffects.cancelAutoApply();performancePanel.cancelEffectAutoApply();
     if(auto fxObservation=sy85::fx::observe({raw,size_t(m.getRawDataSize())})){
      const auto o=*fxObservation;
@@ -3643,6 +3744,8 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  dependencyWindow->setRefresh([this]{if(dependencyWindow){dependencyWindow->setLibrary(processor.library());refreshGraphSnapshot(true);}});
  dependencyWindow->setEditRoot([this]{openCurrentGraphEditor();});
  dependencyWindow->setBackupAction([this](juce::Component& anchor){showGraphBackup(anchor);});
+ dependencyWindow->setStoredReadAction([this](auto slot){return graphStoredReadStatus(slot);},
+  [this](auto slot,bool instrument){startStoredRead(slot,instrument);});
  dependencyWindow->setReadAction([this](juce::Component& anchor,auto action){showGraphRead(anchor,action);});
  dependencyWindow->setWaveStage([this](auto ticket,const auto& raw,int n){return stageGraphWave(ticket,raw,n);});
  dependencyWindow->setSoundEditor(

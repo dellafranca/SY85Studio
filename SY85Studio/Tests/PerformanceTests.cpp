@@ -109,7 +109,8 @@ CHECK(!capture(b));CHECK(!allowedBridgeTx(b));
  CHECK(directoryBank({},-1)==-1&&directoryBank(b,4)==-1);
  CHECK(displayedBankId({},0)==0&&displayedBankId(b,-1)==0&&displayedBankId(b,4)==0);
  auto req=request();CHECK(req.size()==31&&req[12]=='P'&&req[13]=='F'&&req[28]==127&&req[29]==0&&allowedBridgeTx(req));
- auto bad=req;bad[28]=0;CHECK(!allowedBridgeTx(bad));
+ auto stored=req;stored[28]=0;CHECK(allowedBridgeTx(stored));
+ auto bad=req;bad[28]=6;CHECK(!allowedBridgeTx(bad)); // no internal Performance bank 3
  FormatProof proof;CHECK(!proof.canSend(b));CHECK(!proof.verify(b));auto send=editBuffer(b);CHECK(capture(send));CHECK(proof.verify(send)&&proof.canSend(b));proof.reset();CHECK(!proof.canSend(b));CHECK(proof.verify(send));CHECK(allowedBridgeTx(send));CHECK(send[30]==127&&send[31]==0);
  for(size_t i=0;i<b.size();++i)if(i!=30&&i!=31&&i!=b.size()-2)CHECK(send[i]==b[i]);
  auto changed=change(b,2,Field::detune,-4);CHECK(value(changed,2,Field::detune)==-4);CHECK(changed[layerOffset(2)+5]==0x3c);CHECK(sameExcept(b,changed,layerOffset(2)+5));
