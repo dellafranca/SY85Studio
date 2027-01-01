@@ -3,6 +3,7 @@
 #include "GraphLibrary.h"
 #include "WorkspaceNavigation.h"
 #include "SoundParameters.h"
+#include "PerformanceParameters.h"
 #include <deque>
 #include <string_view>
 
@@ -168,6 +169,29 @@ public:
    return g.replace(id,revision,node->name,node->asset,std::move(origin))||fail("Could not update Sound.");
   });
  }
+ bool editPerformanceParameter(Id id,uint64_t revision,PerformanceParameter key,int value,uint64_t expected){
+  const auto spec=performanceMixSpec(key);
+  return change(expected,"Edited "+std::string(spec?spec->name:"Instrument parameter"),[&](Graph& g){
+   auto* node=g.find(id);auto* inst=g.get<Instrument>(id);
+   if(!node||!inst||node->revision!=revision||!reachableInstrument(id))return fail("Instrument selection changed.");
+   if(!editable(g,id))return false;
+   const auto* raw=performanceMixSource(g,id);
+   if(!raw)return fail("No supported Performance data.");
+   auto next=performanceMixEdit(*raw,key,value);
+   if(!next)return fail("Unsupported mix parameter or value.");
+   auto revised=*inst;
+   if(performanceSwitch(key)){
+    auto& layer=revised.layers[size_t(key.layer)];
+    if(value&&!layer.sound)return fail("Assign a Sound before enabling.");
+    layer.enabled=value!=0;
+   }
+   if(*next==*raw&&revised==*inst)return fail("No change.");
+   auto origin=node->origin;origin.native=std::move(*next);
+   constexpr std::string_view suffix=" | Local parameter edit";
+   if(!origin.locator.ends_with(suffix)){origin.locator.resize(std::min(origin.locator.size(),maxText-suffix.size()));origin.locator+=suffix;}
+   return g.replace(id,revision,node->name,revised,std::move(origin))||fail("Could not update Instrument.");
+  });
+ }
  bool assignLayer(Id id,size_t index,Id target,uint64_t expected){
   return layer(id,index,expected,"Assigned Sound",[&](Graph& g,Layer& l){
    if(target&&!g.get<Sound>(target))return fail("Choose an existing Sound.");
@@ -176,6 +200,10 @@ public:
   });
  }
  bool enableLayer(Id id,size_t index,bool enabled,uint64_t expected){
+  if(index<4&&performanceMixSource(current_.graph,id)){
+   const auto* node=current_.graph.find(id);
+   return editPerformanceParameter(id,node->revision,{int(index),int(sy85::pf::Field::enabled)},enabled?1:0,expected);
+  }
   return layer(id,index,expected,enabled?"Enabled layer":"Disabled layer",[&](Graph&,Layer& l){
    if(enabled&&!l.sound)return fail("Assign a Sound before enabling.");
    l.enabled=enabled;return true;

@@ -200,6 +200,19 @@ public:
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
  bool graphHistory(bool redo){return panel.hierarchy.graphHistory(redo);}
  bool liveSoundGestureContext()const{return panel.hierarchy.liveSoundGestureContext();}
+ bool livePerformanceGestureContext(sy85::studio::PerformanceParameter key)const{return panel.hierarchy.livePerformanceGestureContext(key);}
+ void setPerformanceEditor(
+  std::function<std::optional<sy85::studio::PerformanceEditTicket>(const sy85::studio::Bytes&)> binding,
+  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,sy85::studio::PerformanceParameter,int)> edit,
+  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,sy85::studio::PerformanceParameter)> begin,
+  std::function<void(sy85::studio::PerformanceParameter,int,bool)> value,
+  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,bool)> history){
+  panel.hierarchy.onPerformanceBinding=std::move(binding);
+  panel.hierarchy.onPerformanceEdit=std::move(edit);
+  panel.hierarchy.onPerformanceDragBegin=std::move(begin);
+  panel.hierarchy.onPerformanceDragValue=std::move(value);
+  panel.hierarchy.onPerformanceHistory=std::move(history);
+ }
  void setSoundDrag(
   std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int)> begin,
   std::function<void(int,int,bool)> value){
