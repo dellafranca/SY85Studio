@@ -128,7 +128,7 @@ int main(int argc,char** argv){
   using P=GraphEditSession::Phase;using F=sy85::pf::Field;
   auto ss=frame("SS",68,0,0);ss[37]=mu[31];m::checksum(ss);
   auto changed=mu;m::put(changed,0,2,101);m::checksum(changed);
-  for(bool perf:{false,true})for(int failure=0;failure<7;++failure){
+  for(bool perf:{false,true})for(int failure=0;failure<9;++failure){
    GraphEditSession session;
    auto stored=perf?pfStored:voice;
    auto original=perf?pfLive:live;
@@ -137,7 +137,7 @@ int main(int argc,char** argv){
    if(perf)original=pf::changeCommon(original,0,72);
    const auto slot=*dep::address(stored);
    assert(session.begin({slot,stored,perf?Bytes{}:pfStored},mu,100));
-   int writes=0,backups=0,kept=0;bool exercised=false;
+   int writes=0,backups=0,kept=0,closeReads=0;bool exercised=false;
    Bytes physical=original;
    auto send=[&](const Bytes& b){
     assert(sy85::allowedBridgeTx(b));
@@ -168,15 +168,33 @@ int main(int argc,char** argv){
        assert(session.close(now)&&!session.editing());
       }
       break;
-     case P::closeReply:assert(physical==session.desired());assert(session.receive(failure==4?original:physical,now));break;
+     case P::closeReply:{
+      assert(physical==session.desired());++closeReads;
+      auto stale=candidate;
+      const auto& response=failure==4?original:
+       (failure==7&&closeReads==1)||failure==8?stale:physical;
+      assert(session.receive(response,now));
+      if(session.phase()==P::closeRead){
+       // A duplicate is not a response to the as-yet-unsent retry.
+       assert(session.receive(response,now+1)&&session.phase()==P::closeRead);
+      }
+      break;
+     }
      case P::restoreReply:assert(physical==original);assert(session.receive(physical,now));break;
      case P::postSetupReply:assert(session.receive(ss,now));break;
      case P::postMixerReply:assert(session.receive(failure==6?changed:mu,now));break;
      default:break;
     }
    }
-   assert(!session.active()&&session.verified()==(failure==0));
-   if(failure==0){assert(physical==original&&backups==1&&kept==1&&writes>=3&&session.restored());}
+   assert(!session.active()&&session.verified()==(failure==0||failure==7));
+   if(failure==0||failure==7){assert(physical==original&&backups==1&&kept==1&&writes>=3&&session.restored());}
+   if(failure==7){assert(closeReads==2&&session.readbackReport().find("Close read-only retries: 1")!=std::string::npos);}
+   if(failure==4||failure==8){
+    assert(closeReads==3&&writes==2&&!kept&&!session.restored());
+    auto report=session.readbackReport();
+    assert(report.find("Close read-only retries: 2")!=std::string::npos&&report.find("Expected: ")!=std::string::npos&&report.find("Received: ")!=std::string::npos);
+    if(!perf)assert(report.find("Filter cutoff")!=std::string::npos);
+   }
    if(failure==1)assert(!session.switched()&&!writes&&!backups);
    if(failure==2)assert(!writes&&backups==1);
    if(failure==3||failure==4)assert(!kept&&!session.restored());

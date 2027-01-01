@@ -53,7 +53,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.21";
+static constexpr char studioDisplayVersion[]="2.0-dev.22";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1712,8 +1712,23 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(dependencyWindow){dependencyWindow->showSession(false);dependencyWindow->auditioning(false,message);}
   graphSessionEpoch=0;graphSessionOutput=nullptr;graphSessionState.reset();graphSessionOpened=false;
   refreshMulti();refreshGraphSnapshot(true);updateGraphRead();
-  if(!verified)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Live edit session stopped",message);
-  else if(graphSessionEditedCopy!=juce::File{})
+  if(!verified){
+   auto report=juce::String(graphSession.readbackReport());
+   if(report.isNotEmpty()){
+    report+="\n"+message;
+    auto dir=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+        .getChildFile("SY85Studio").getChildFile("Recovered Patches");
+    if(dir.createDirectory().wasOk()){
+     auto file=dir.getNonexistentChildFile("Graph session readback mismatch",".txt");
+     if(file.replaceWithText(report))message+="\nDiagnostic report: "+file.getFullPathName();
+    }
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,"Live edit session stopped",
+      message+"\nCopy the diagnostic report and paste it into the test conversation.",
+      "Copy diagnostic report","Close",this,juce::ModalCallbackFunction::create([report](int result){
+       if(result)juce::SystemClipboard::copyTextToClipboard(report);
+      }));
+   }else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Live edit session stopped",message);
+  }else if(graphSessionEditedCopy!=juce::File{})
    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"Returned to Song",
     "Original edit buffer and Song mixer verified. Your edited copy was saved locally (not to a hardware bank):\n"+graphSessionEditedCopy.getFullPathName());
  }

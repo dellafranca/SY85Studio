@@ -86,3 +86,24 @@ Voice/Performance sessions, gesture history, exact candidate/restore checks,
 changed stored address data, backup failures and changed mixer verification.
 The actual temporary bulk staging and live edit controls require Windows/
 hardware acceptance.
+
+## Studio 2.0-dev.22 — final Voice readback verification
+
+The owner confirmed a successful live Performance round trip in dev.21,
+and audible realtime Sound cutoff/resonance edits including undo/redo.
+However, the final Voice dump differed from Studio's predicted bytes.
+The original recovery file was retained and there was no blind restore.
+
+After draining live edits, dev.22 allows at most two fresh read-only
+requests spaced by 900 ms if the first close readback does not match.
+Duplicate responses received before a new request cannot verify it.
+Every byte still has to match before saving the edited copy and restoring
+the original buffer. No corrective parameter or bulk writes are issued
+as part of the retry. If a mismatch persists (or staging/restoration
+verification fails), the warning offers **Copy diagnostic report**, and
+Studio attempts to save a text copy in Recovered Patches. It includes the
+exact expected and received frames, differing byte offsets, mapped Voice
+parameter names, checksums, and recent transmitted packets. Paste this
+report into the test conversation. Do not reapply the original recovery
+file blindly. Return to the original Song manually and verify the mixer
+before starting another session.

@@ -3,6 +3,8 @@
 #include "../VoiceReadback.h"
 #include "../SongSetupProbe.h"
 #include <deque>
+#include <sstream>
+#include <iomanip>
 
 namespace sy85::studio {
 struct GraphEditTarget{
@@ -38,6 +40,15 @@ private:
  Bytes mixer_,candidate_,original_,desired_,shadow_,gesture_;
  std::vector<Bytes> history_;size_t cursor_=0;
  std::deque<std::pair<Bytes,uint64_t>> echoes_;
+ struct ReadbackMismatch {std::string phase;Bytes expected,actual;bool valid;};
+ std::vector<ReadbackMismatch> mismatches_;
+ unsigned closeRetries_=0;
+ static constexpr unsigned maxCloseRetries=2;
+ void noteMismatch(const char* phase,const Bytes& expected,std::span<const uint8_t> actual,bool valid){
+  // Retain full frames, including checksum and framing, for offline diagnosis.
+  if(mismatches_.size()<maxCloseRetries+3)
+   mismatches_.push_back({phase,expected,Bytes(actual.begin(),actual.end()),valid});
+ }
  uint64_t due=0,deadline=0;
  bool closing_=false,switched_=false,written_=false,restored_=false,dragging_=false;
  int held_=0;
@@ -102,6 +113,32 @@ public:
  const char* reason()const{return reason_;}
  const Bytes& desired()const{return desired_;}
  const Bytes& original()const{return original_;}
+ std::string readbackReport()const{
+  if(mismatches_.empty())return {};
+  std::ostringstream out;
+  out<<"SY85 Studio graph session readback | "<<(performance()?"Performance":"Voice")
+     <<" | "<<dep::slotName(target_.slot)<<" | "<<dep::patchName(target_.stored)
+     <<"\nResult: "<<reason_<<"\nClose read-only retries: "<<closeRetries_<<"\n";
+  auto hex=[&](const Bytes& b){
+   for(auto v:b)out<<std::hex<<std::uppercase<<std::setw(2)<<std::setfill('0')<<unsigned(v)<<' ';
+   out<<std::dec<<'\n';
+  };
+  for(size_t n=0;n<mismatches_.size();++n){
+   const auto& m=mismatches_[n];
+   out<<"\nReadback "<<n+1<<" | "<<m.phase<<" | valid edit-buffer reply: "<<(m.valid?"yes":"no")
+      <<" | expected "<<m.expected.size()<<" bytes, received "<<m.actual.size()<<" bytes\n";
+   for(size_t i=0;i<std::min(m.expected.size(),m.actual.size());++i)if(m.expected[i]!=m.actual[i]){
+    out<<"Offset "<<i;
+    if(!performance())for(const auto& p:parameters)if(size_t(p.offset)==i)out<<" ("<<p.name<<", parameter "<<p.number<<')';
+    if(i+2==m.expected.size())out<<" (checksum)";
+    out<<": expected "<<unsigned(m.expected[i])<<", received "<<unsigned(m.actual[i])<<'\n';
+   }
+   out<<"Expected: ";hex(m.expected);out<<"Received: ";hex(m.actual);
+  }
+  out<<"\nRecent transmitted parameter/key packets:\n";
+  for(const auto& e:echoes_)hex(e.first);
+  return out.str();
+ }
  const GraphEditTarget& target()const{return target_;}
  bool begin(GraphEditTarget target,std::span<const uint8_t> mixer,uint64_t now){
   if(active()||!multi::valid(mixer)||mixer[2]!=0||!dep::matchesStoredReply(target.stored,target.slot))return false;
@@ -111,7 +148,7 @@ public:
   }
   target_=std::move(target);mixer_.assign(mixer.begin(),mixer.end());
   candidate_=performance()?pf::editBuffer(target_.stored):editVoice(target_.stored,target_.stored[211]);
-  original_.clear();desired_.clear();shadow_.clear();gesture_.clear();history_.clear();echoes_.clear();cursor_=0;
+  original_.clear();desired_.clear();shadow_.clear();gesture_.clear();history_.clear();echoes_.clear();mismatches_.clear();closeRetries_=0;cursor_=0;
   closing_=switched_=written_=restored_=dragging_=false;held_=0;reason_="";next(Phase::preSetup,now);return true;
  }
  void fail(const char* reason){if(active()){phase_=Phase::failed;reason_=reason;}}
@@ -205,20 +242,32 @@ public:
    return true;
   }
   if(phase_==Phase::stageReply){
-   if(!validBuffer(raw,now)||!equal(raw,candidate_))fail("Selected patch readback mismatch; recovery file retained");
+   if(const bool valid=validBuffer(raw,now);!valid||!equal(raw,candidate_)){
+    noteMismatch("stage",candidate_,raw,valid);fail("Selected patch readback mismatch; recovery file retained");
+   }
    else{desired_=shadow_=candidate_;history_={candidate_};exitThen(Phase::live,now);}
    return true;
   }
   if(phase_==Phase::closeReply){
-   if(!validBuffer(raw,now)||!equal(raw,desired_))fail("Live edit readback mismatch; recovery file retained, no blind restore");
-   else exitThen(Phase::restore,now);
+   if(const bool valid=validBuffer(raw,now);!valid||!equal(raw,desired_)){
+    noteMismatch("close",desired_,raw,valid);
+    // A read immediately after live edits can be stale. Request a fresh
+    // buffer after settling; never treat a partial match as verified.
+    if(closeRetries_<maxCloseRetries){++closeRetries_;next(Phase::closeRead,now,900);}
+    else fail("Live edit readback mismatch after fresh reads; recovery file retained, no blind restore");
+   }else exitThen(Phase::restore,now);
    return true;
   }
   if(phase_==Phase::restoreReply){
-   if(!validBuffer(raw,now)||!equal(raw,original_))fail("Original edit buffer could not be verified; recovery file retained");
+   if(const bool valid=validBuffer(raw,now);!valid||!equal(raw,original_)){
+    noteMismatch("restore",original_,raw,valid);fail("Original edit buffer could not be verified; recovery file retained");
+   }
    else{restored_=true;exitThen(Phase::songPress,now);}
    return true;
   }
+  // A duplicated response while waiting for a new close request cannot
+  // satisfy that request. An independently different dump still fails closed.
+  if(phase_==Phase::closeRead&&closeRetries_&&!mismatches_.empty()&&equal(raw,mismatches_.back().actual))return true;
   // A different unsolicited edit buffer might indicate a hardware program
   // selection. Do not silently adopt it or overwrite it.
   if(switched_&&raw.size()>31&&raw[30]==127&&phase_!=Phase::songPress&&phase_!=Phase::songRelease&&
