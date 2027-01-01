@@ -80,6 +80,15 @@ int main(){
  }
  std::cout<<"Opening height, scaled content fit, retained tall windows and screen limits passed\n";
  WorkspacePreferences p;
+ // Opening an old session cannot hide the Browser or detach it from the
+ // graph. Saved widths and diagnostics visibility are retained.
+ for(bool detached:{false,true})for(bool visible:{false,true})for(bool log:{false,true}){
+  WorkspacePreferences old{visible,log,317,411,940,861,false,detached,false};
+  permanentBrowser(old);
+  assert(old.browser&&!old.detachedSides&&old.sideModeInitialized);
+  assert(old.browserWidth==317&&old.diagnostics==log&&old.width==940&&old.height==861);
+  assert(contentColumns(old).browserWidth==317);
+ }
  assert(!p.reserveSides&&p.browser&&!p.diagnostics);
  const auto initial=workspaceColumns(p);
  assert(initial.editorWidth==workspaceMinWidth&&initial.total()==workspaceMinWidth+278+dividerWidth);

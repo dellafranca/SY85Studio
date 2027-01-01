@@ -3,7 +3,7 @@
 #include "StudioCore/SoundParameters.h"
 #include <functional>
 
-// Contextual editor within the graph's inspector column. The component has
+// Contextual editor in the graph or its modeless Sound popup. The component has
 // no MIDI/Processor access; its owner supplies guarded edit callbacks.
 class SoundInspector final : public juce::Component {
 public:
@@ -16,13 +16,13 @@ public:
 private:
  Context context;
  juce::Label title,scope,detail,groupLabel;
- HierarchyAction back{"Details"}, makeDraft{"Edit local draft"}, independent{"Independent copy"},
+ HierarchyAction back{"Close"}, makeDraft{"Edit local draft"}, independent{"Independent copy"},
   backup{"Attach patch backup..."}, audition{"Audition on SY85"}, undo{"Undo"}, redo{"Redo"}, save{"Save draft"};
  juce::ComboBox page;
  std::array<juce::Label,8> labels;
  std::array<juce::Slider,8> sliders;
  std::array<int,8> indices{};
- bool updating=false,dragging=false,liveDrag=false,liveDragStarted=false;
+ bool updating=false,dragging=false,liveDrag=false,liveDragStarted=false,popup=false;
  static void label(juce::Label& l,float size,bool bold=false){
   l.setFont(juce::Font(juce::FontOptions(size,bold?juce::Font::bold:juce::Font::plain)));
   l.setColour(juce::Label::textColourId,StudioLook::ink());
@@ -63,6 +63,8 @@ public:
  std::function<bool(const sy85::studio::Bytes&,int)> onLiveBegin;
  std::function<void(int,int,bool)> onLiveValue;
  SoundInspector(){
+  setWantsKeyboardFocus(true);
+  back.setTooltip("Close Sound parameters and return to the selected graph object (Esc)");
   label(title,20.f,true);label(scope,14.f,true);label(detail,13.f);label(groupLabel,12.f,true);
   groupLabel.setText("Voice parameter group",juce::dontSendNotification);groupLabel.setColour(juce::Label::textColourId,StudioLook::muted());
   detail.setJustificationType(juce::Justification::topLeft);
@@ -113,6 +115,12 @@ public:
   }
   setContext({});
  }
+ void setPopup(bool open){if(popup!=open){popup=open;resized();repaint();}}
+ bool hasParameters()const{return context.raw.size()==239;}
+ bool keyPressed(const juce::KeyPress& key)override{
+  if(popup&&key.getKeyCode()==juce::KeyPress::escapeKey&&!dragging&&onBack){onBack();return true;}
+  return false;
+ }
  bool interacting()const{
   auto* focused=juce::Component::getCurrentlyFocusedComponent();
   return dragging||page.isPopupActive()||(focused&&isParentOf(focused)&&dynamic_cast<juce::TextEditor*>(focused));
@@ -136,11 +144,13 @@ public:
  void paint(juce::Graphics& g)override{
   auto r=getLocalBounds().toFloat();
   g.setColour(juce::Colour(0xff20282f));g.fillRoundedRectangle(r,8.f);
-  g.setColour(juce::Colour(0xffc5a9e9).withAlpha(.65f));g.drawRoundedRectangle(r.reduced(.6f),8.f,1.f);
+  g.setColour(juce::Colour(0xffc5a9e9).withAlpha(popup?1.f:.65f));g.drawRoundedRectangle(r.reduced(1.f),8.f,popup?2.f:1.f);
  }
  void resized()override{
   auto r=getLocalBounds().reduced(12,10);
-  auto top=r.removeFromTop(30);back.setVisible(false);title.setBounds(top.reduced(0,2));
+  auto top=r.removeFromTop(30);back.setVisible(popup);
+  if(popup)back.setBounds(top.removeFromRight(66).reduced(1,2));
+  title.setBounds(top.reduced(0,2));
   scope.setBounds(r.removeFromTop(22));detail.setBounds(r.removeFromTop(46));r.removeFromTop(4);
   if(backup.isVisible()){backup.setBounds(r.removeFromTop(34).reduced(1,2));r.removeFromTop(4);}
   if(page.isVisible()){groupLabel.setBounds(r.removeFromTop(18));page.setBounds(r.removeFromTop(30));r.removeFromTop(6);}
@@ -154,7 +164,7 @@ public:
   undo.setBounds(history.removeFromLeft(history.getWidth()/2).reduced(2));redo.setBounds(history.reduced(2));
   r.removeFromBottom(5);
   const int count=int(std::count_if(indices.begin(),indices.end(),[](int i){return i>=0;}));
-  const int rowHeight=count?std::clamp(r.getHeight()/count,26,38):26;
+  const int rowHeight=count?std::clamp(r.getHeight()/count,16,38):26;
   for(size_t j=0;j<sliders.size();++j){
    if(indices[j]<0)continue;
    auto row=r.removeFromTop(rowHeight);

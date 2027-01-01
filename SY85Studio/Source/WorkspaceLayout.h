@@ -10,6 +10,11 @@ struct WorkspacePreferences {
  bool reserveSides=false; // compact window with a fixed-width centre; per instance
  bool detachedSides=false,sideModeInitialized=false; // standalone-only independent wings
 };
+// Legacy project preferences may hide the Browser or place it in a separate
+// window. The graph workspace always keeps it docked and visible.
+constexpr void permanentBrowser(WorkspacePreferences& p){
+ p.browser=true;p.detachedSides=false;p.sideModeInitialized=true;
+}
 struct WorkspaceColumns {
  int browserWidth,editorWidth,diagnosticsWidth,leftDivider,rightDivider;
  constexpr int left()const{return browserWidth+leftDivider;}

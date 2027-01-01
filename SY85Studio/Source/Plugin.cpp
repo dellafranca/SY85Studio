@@ -52,7 +52,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.16";
+static constexpr char studioDisplayVersion[]="2.0-dev.17";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -836,13 +836,13 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   juce::PopupMenu advanced;
   advanced.addItem(37,showLog?"Hide MIDI diagnostics":"MIDI diagnostics",true);
   juce::PopupMenu hardware;
-  if(safeNative&&(graph||showLibrary||showSamples))hardware.addItem(41,"Current hardware editor",true);
+  if(safeNative&&(graph||showLibrary||showSamples))hardware.addItem(41,"Current hardware controls (legacy)",true);
   if(!libraryBusy()&&!workspaceAudition.active()){
-   if(showMulti||showPerformance)hardware.addItem(42,"Sound parameters (Voice)",true);
-   if(!showPerformance||showMulti)hardware.addItem(43,"Instrument layers (Performance)",true);
-   if(!showMulti)hardware.addItem(44,"Arrangement mixer (Song / Multi)",true);
+   if(showMulti||showPerformance)hardware.addItem(42,"Switch hardware to Voice mode",true);
+   if(!showPerformance||showMulti)hardware.addItem(43,"Switch hardware to Performance mode",true);
+   if(!showMulti)hardware.addItem(44,"Switch hardware to Song mode",true);
   }
-  if(hardware.getNumItems()>0)advanced.addSubMenu("Hardware editors",hardware);
+  if(hardware.getNumItems()>0)advanced.addSubMenu("Legacy hardware mode",hardware);
   if(graph&&dependencyWindow){
    juce::PopupMenu reports;dependencyWindow->addGraphActions(reports);
    if(reports.getNumItems()>0)advanced.addSubMenu("Reports and snapshots",reports);
@@ -876,9 +876,6 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   const auto& layout=processor.workspace;
   sidePanels.addItem(5,"Fixed centre - resize window",true,!layout.reserveSides&&!layout.detachedSides);
   sidePanels.addItem(8,"Fixed centre - reserve side space",true,layout.reserveSides&&!layout.detachedSides);
-  #if JUCE_WINDOWS
-  if(processor.standalone())sidePanels.addItem(9,"Independent adjoining panels",true,layout.detachedSides);
-  #endif
   preferences.addSubMenu("Side panels",sidePanels);
   preferences.addItem(6,"Trace panel repaints",true,tracePanels);
   if(processor.standalone())preferences.addItem(10,"Startup sound",true,processor.startupSoundEnabled());
@@ -925,11 +922,11 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     safe->append(juce::String(enabled?"Startup sound enabled for next launch":"Startup sound disabled")+(saved?"":" | Preference could not be saved"));
     return;
    }
-   if(choice==5||choice==8||choice==9){
+   if(choice==5||choice==8){
     auto& pref=safe->processor.workspace;
     const int previousLeft=sy85::ui::contentColumns(pref).left();
     const bool fixedBefore=pref.reserveSides,detachedBefore=pref.detachedSides;
-    pref.reserveSides=choice==8;pref.detachedSides=choice==9&&safe->processor.standalone();
+    pref.reserveSides=choice==8;sy85::ui::permanentBrowser(pref);
     if(fixedBefore!=pref.reserveSides||detachedBefore!=pref.detachedSides)safe->fitWings(previousLeft);
     return;
    }
@@ -1657,7 +1654,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    dependencyWindow->auditioning(false,"Audition requires standalone SY85 Studio for this development build.");return;
   }
   if(showMulti||showPerformance){
-   dependencyWindow->auditioning(false,"Choose Tools > Advanced hardware editor > Sound parameters (Voice), then return to Graph.");return;
+   dependencyWindow->auditioning(false,"Temporary audition is unavailable in Song or Performance mode. The selected Sound remains local; no mode change or MIDI write.");return;
   }
   if(libraryBusy()||slotUnconfirmed||dirty||!processor.hardwareLive()||!hasInput()||!hasOutput()||
      processor.isNative()||!sy85::validPreview({hardwareBrowser.receiveChannel(),60,90})||processor.midiEpoch()!=seenMidiEpoch||processor.hasOutgoingMidi()||
@@ -2925,10 +2922,10 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(libraryBusy())return;auto p=processor.readPerformance();if(!sy85::pf::validRaw(p.raw))return;
   try{auto& c=processor.library();size_t n=0;for(;n<c.banks().size();++n)if(c.banks()[n].name=="Performances")break;if(n==c.banks().size())n=c.create("Performances");c.add(n,p.raw);librarian.refreshFromModel();performancePanel.notify("Captured in Performances bank | Save library to keep");}catch(const std::exception& e){performancePanel.notify(e.what());}
  }
- void showHardwareBrowser(bool visible){
+ void showHardwareBrowser(){
   startPanelTrace();
   const auto previousLeft=sy85::ui::contentColumns(processor.workspace).left();
-  showSlots=visible;processor.workspace.browser=visible;patchesButton.setToggleState(visible,juce::dontSendNotification);
+  showSlots=true;sy85::ui::permanentBrowser(processor.workspace);patchesButton.setVisible(false);
   fitWings(previousLeft);
  }
  void showLibrarian(bool visible){
@@ -3439,12 +3436,7 @@ public:
  setOpaque(true);
  lcd.setBufferedToImage(true);
  scrollBody.setBufferedToImage(true);
- setResizable(true,true);setResizeLimits(540,480,3200,1600);showSlots=p.workspace.browser;showLog=p.workspace.diagnostics;
- #if JUCE_WINDOWS
- if(!p.workspace.sideModeInitialized){p.workspace.detachedSides=p.standalone();p.workspace.sideModeInitialized=true;}
- #else
- p.workspace.detachedSides=false;
- #endif
+ setResizable(true,true);setResizeLimits(540,480,3200,1600);sy85::ui::permanentBrowser(p.workspace);showSlots=true;showLog=p.workspace.diagnostics;
  const auto opening=sy85::ui::contentColumns(p.workspace);
  int usableHeight=1680;
  if(auto* display=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()){
@@ -3491,11 +3483,10 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  for(auto* c:std::initializer_list<juce::Component*>{&sampleReceive,&sampleCancel,&sampleSave,&sampleNumber,&sampleDevice})addAndMakeVisible(c);
  addAndMakeVisible(auditionStart);auditionStart.setEnabled(!processor.audioEffect());addChildComponent(auditionStop);addAndMakeVisible(sampleTools);addAndMakeVisible(modeStatus);modeStatus.setFont(StudioLook::panelFont(15.0f,juce::Font::bold));modeStatus.setJustificationType(juce::Justification::centred);modeStatus.setColour(juce::Label::backgroundColourId,StudioLook::greenPanel());sampleTools.onClick=[this]{showSamplePage(!showSamples);};auditionStart.onClick=[this]{try{if(!sds||sds->state()!=sy85::sds::Session::State::complete){append("Retrieve a sample first");return;}if(!requestedWave || voice.getSize()!=239 || !sy85::matchesManualAssociation(*requestedWave,{static_cast<const uint8_t*>(voice.getData()),voice.getSize()})){append("Retrieve a sample with the intended voice selected first; waveform association is manual");return;}dirty=false;processor.disarmAutomation(true);processor.startAudition(sds->result(),60);syncPanel();append("Native dry sample audition: root 60; approximate cutoff and level; manual sample association; changing waveform stops audition");}catch(const std::exception& e){append(e.what());}};auditionStop.onClick=[this]{dirty=false;processor.stopAudition();append("Hardware audio passthrough restored; receive or send a voice to resume live editing");};sampleNumber.setRange(0,16383,1);sampleDevice.setRange(0,126,1);sampleNumber.setTextValueSuffix(" sample");sampleDevice.setTextValueSuffix(" SDS ID");sampleCancel.setEnabled(false);sampleSave.setEnabled(false);sampleReceive.onClick=[this]{startSds();};sampleCancel.onClick=[this]{cancelSds();append("SDS cancelled");};sampleSave.onClick=[this]{if(sampleWav.empty())return;auto snapshot=sampleWav;chooser=std::make_unique<juce::FileChooser>("Export sample PCM",juce::File{},"*.wav");chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe=juce::Component::SafePointer<Editor>(this),snapshot](const juce::FileChooser& fc){if(!safe||fc.getResult()==juce::File{})return;safe->append(fc.getResult().withFileExtension(".wav").replaceWithData(snapshot.data(),snapshot.size())?"WAV saved":"WAV save failed");});};
  addChildComponent(envelope);addChildComponent(graphButton);addChildComponent(pitchKnobs);
- addAndMakeVisible(patchesButton);
+ addChildComponent(patchesButton);
  addChildComponent(browserSurface);browserSurface.addChildComponent(hardwareBrowser);
  browserSurface.reveal.setButtonText("Show browser");
- browserSurface.reveal.onClick=[this]{showHardwareBrowser(true);};
- patchesButton.onClick=[this]{showHardwareBrowser(!showSlots);};patchesButton.setTooltip("Show or hide the hardware patch browser");
+ browserSurface.reveal.onClick=[this]{showHardwareBrowser();};
  hardwareBrowser.onLoad=[this](sy85::ProgramSelect p){return browseHardwareProgram(p);};hardwareBrowser.onLibrary=[this]{if(!libraryBusy())showLibrarian(true);};
  addAndMakeVisible(libraryButton);addChildComponent(librarian);libraryButton.onClick=[this]{if(!libraryBusy())showLibrarian(!showLibrary);};
  addAndMakeVisible(voiceEditorButton);addAndMakeVisible(performanceButton);addAndMakeVisible(multiButton);addChildComponent(performancePanel);addChildComponent(multiPanel);
@@ -3680,7 +3671,8 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   [this](auto ticket,const auto& raw,auto key){return beginGraphTrackDrag(ticket,raw,key);},
   [this](auto key,int value,bool final){updateGraphTrackDrag(key,value,final);},
   [this](auto ticket,const auto& raw,bool redo){return graphTrackHistory(ticket,raw,redo);});
- dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));});
+ dependencyWindow->setAudition([this](auto raw){startWorkspaceAudition(std::move(raw));},
+  [this]{return processor.standalone()&&!showMulti&&!showPerformance;});
  addAndMakeVisible(patchActions);patchActions.setButtonText("Tools");patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Patch files and optional advanced tools. Select graph objects to edit.");
  for(auto* c:{&request,&send,&import,&save})c->setVisible(false);
  addChildComponent(leftDivider);addChildComponent(rightDivider);
@@ -3688,7 +3680,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  leftDivider.drag=[this](int delta){const int previous=sy85::ui::contentColumns(processor.workspace).left();processor.workspace.browserWidth=std::clamp(leftDragStart+int(delta/panelScale),sy85::ui::browserMin,sy85::ui::browserMax);fitWings(previous);};
  rightDivider.begin=[this]{rightDragStart=diagnosticViewport.getWidth();};
  rightDivider.drag=[this](int delta){processor.workspace.diagnosticsWidth=std::clamp(rightDragStart-int(delta/panelScale),sy85::ui::diagnosticsMin,sy85::ui::diagnosticsMax);fitWings(sy85::ui::contentColumns(processor.workspace).left());};
- showHardwareBrowser(showSlots);diagnostics.setToggleState(showLog,juce::dontSendNotification);
+ showHardwareBrowser();diagnostics.setToggleState(showLog,juce::dontSendNotification);
  if(showLog)rebuildLog();
  // All instrument controls share one local, opaque, cached surface. Moving
  // the left wing moves the surface once; neither wing resizes its children.
@@ -3700,7 +3692,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  }
  centreSurface.addAndMakeVisible(*dependencyWindow);
  #if JUCE_WINDOWS
- browserWing.configure("PATCH BROWSER",look,[this]{showHardwareBrowser(false);});
+ browserWing.configure("PATCH BROWSER",look,[this]{showHardwareBrowser();});
  diagnosticWing.configure("MIDI DIAGNOSTICS",look,[this]{if(showLog&&diagnostics.onClick)diagnostics.onClick();});
  #endif
  // Editor-scoped only: no global hook, no focus acquisition on opening.
@@ -3869,7 +3861,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   auto identity=heading.removeFromLeft(headerIdentityWidth).reduced(2,0);title.setBounds(identity.removeFromTop(33));versionLabel.setBounds(identity.removeFromTop(12).withTrimmedLeft(2));
   const int slotWidth=std::min(120,std::max(75,heading.getWidth()/5));
   const bool graphVisible=showGraphWorkspace&&!showLibrary&&!showSamples;
-  // Keep just the browser and utility menu in the graph header. A back
+  // Keep just the utility menu in the graph header; Browser is permanently docked. A back
   // button appears only when using a secondary/advanced tool.
   modeLabel.setVisible(!graphVisible);
   modeLabel.setText(showLibrary?"LIBRARIAN":showSamples?"SAMPLE TOOLS":
@@ -3883,7 +3875,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   hardwareEditorButton.setVisible(false);diagnostics.setVisible(false);libraryButton.setVisible(false);sampleTools.setVisible(false);
   const auto actionRow=[](juce::Rectangle<int> slot){return slot.withTrimmedTop(headerModeLabelHeight).reduced(2,1);};
   patchActions.setBounds(actionRow(heading.removeFromRight(slotWidth)));
-  patchesButton.setBounds(actionRow(heading.removeFromRight(slotWidth)));
+  patchesButton.setVisible(false);patchesButton.setBounds(0,0,0,0);
   r.removeFromTop(spacing);
   auto row=r.removeFromTop(transportHeight);
   bridgeStatus.setBounds(row.removeFromLeft(std::min(400,row.getWidth()/2)).reduced(2));

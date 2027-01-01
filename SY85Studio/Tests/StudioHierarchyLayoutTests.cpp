@@ -18,6 +18,17 @@ template<typename C> static void noOverlap(Rect bounds,const C& rectangles){
 static double channel(unsigned x){auto v=double(x)/255;return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);}
 static double lum(uint32_t c){return .2126*channel((c>>16)&255)+.7152*channel((c>>8)&255)+.0722*channel(c&255);}
 int main(){
+ // The modeless popup fits the hierarchy only; the permanent Browser is
+ // an external column and cannot be covered by the popup.
+ for(int w:{626,700,856,936,1100,1576})for(int h:{480,532,650,1100})
+ for(bool data:{false,true}){
+  const auto box=soundPopupBounds(w,h,data);
+  assert(inside({0,0,w,h},box)&&!box.empty());
+  assert(box.right()==w-8&&box.w<=560&&box.h<=(data?520:230));
+  const auto graph=workspace(w,h,true,false,false);
+  if(w>=936)assert(!intersects(graph.sound,box));
+ }
+
  // The inner panel at Windows minimum 650x620 is smaller after title,
  // header, tabs and margins; test tighter than those expected bounds.
  for(int w:{626,700,856,936,1200,1576})for(int h:{480,500,532,580,650,1100})

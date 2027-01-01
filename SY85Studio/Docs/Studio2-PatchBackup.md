@@ -135,3 +135,5 @@ into contextual graph tools before removing the fallback.
    copy first. Save the .sy85graph via Details > Save draft. Nothing
    in a draft deploys to hardware; Discard draft returns to the original
    snapshot and discards unsaved local edits.
+
+For the updated graph-first workflow, see [Sound popup and permanent Browser (dev.17)](Studio2-SoundPopup.md).

@@ -88,8 +88,21 @@ int main(int argc,char** argv){
   if(mode==2){
    HierarchyView unresolved(*prior);assert(unresolved.selectTrack(0));
    assert(shortName(unresolved,unresolved.branch().instrument).find("(factory)")!=std::string::npos);
+   // Selecting the Sound in a Song never falls back to the cached Voice.
+   const auto missing=unresolved.branch().sound;
+   unresolved.focus(Focus::sound);
+   assert(inspectorPages(unresolved).front()==InspectorPage::sound);
+   assert(unresolved.focusedId()==missing&&!soundParameterSource(unresolved.project().graph,missing));
+   assert(!nativeSoundRoot(unresolved));
+   assert(unresolved.project()==*prior);
    HierarchyView v(*p);assert(nativeMultiRoot(v)&&inspectorPages(v).front()==InspectorPage::track);
    assert(v.selectTrack(0)&&v.name(v.branch().instrument)=="My Voice");
+   v.focus(Focus::sound);
+   assert(inspectorPages(v).front()==InspectorPage::sound);
+   const auto* stored=soundParameterSource(v.project().graph,v.focusedId());
+   assert(stored&&*stored==voice&&*stored!=live&&!nativeSoundRoot(v));
+   assert(v.project()==*p);
+   assert(v.selectTrack(0));
    assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::sound,InspectorPage::details}));
    assert(v.selectTrack(1)&&v.name(v.branch().instrument)=="My Combo");
    assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::instrument,InspectorPage::details}));

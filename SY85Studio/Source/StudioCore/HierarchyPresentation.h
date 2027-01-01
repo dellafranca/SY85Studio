@@ -53,6 +53,14 @@ struct WorkspaceLayout {
  Rect selectedHeading,selectedTitle,context,details,audition,assignHeading,search,targets,assign,detach,enable,draftHeading,
       edit,open,undo,redo,save,discard,importLibrary,importSyx,status;
 };
+// Modeless Sound editor overlays the inspector and part of the canvas, not
+// the Browser or the hierarchy's root. Anchor to the right so the selected
+// Sound and its upstream path remain visible wherever space permits.
+inline Rect soundPopupBounds(int width,int height,bool hasParameters){
+ const auto available=inset({0,0,std::max(0,width),std::max(0,height)},8,8);
+ const int w=std::min(available.w,560),h=std::min(available.h,hasParameters?520:230);
+ return {available.right()-w,available.y+(available.h-h)/2,w,h};
+}
 // Geometry is shared with native JUCE bounds and portable regression tests.
 // Five visual lanes; Voice/Performance omit both Multi-only tiers.
 // The Sound lane contains three selectable cards, with a zone picker when mapped.

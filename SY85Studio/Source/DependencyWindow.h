@@ -321,7 +321,7 @@ public:
   panel.hierarchy.onSoundHistoryAvailable=std::move(historyAvailable);
  }
  void setLibrary(const sy85::library::Collection& library){panel.hierarchy.setLibrary(library);}
- void setAudition(std::function<void(sy85::studio::Bytes)> action){panel.hierarchy.setAudition(std::move(action));}
+ void setAudition(std::function<void(sy85::studio::Bytes)> action,std::function<bool()> available){panel.hierarchy.setAudition(std::move(action),std::move(available));}
  void auditioning(bool busy,juce::String message){
   const bool wasBusy=previewBusy;previewBusy=busy;
   panel.hierarchy.setAuditionBusy(busy);panel.hierarchy.setEnabled(!busy);
