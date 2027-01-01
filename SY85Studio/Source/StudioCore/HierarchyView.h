@@ -4,7 +4,7 @@
 namespace sy85::studio {
 // Immutable snapshot navigation. Indices identify positions, not native
 // memory slots or hardware authority. No edit or MIDI methods exist here.
-enum class Focus {root,instrument,sound,waveform,sample};
+enum class Focus {root,instrument,sound,waveform,sample,track,layer};
 struct HierarchySelection {
  int track=-1,layer=-1,zone=-1;
  Focus focus=Focus::root;
@@ -70,12 +70,12 @@ public:
  bool selectTrack(int index){
   auto a=arrangement();if(!a||index<0||index>=int(a->tracks.size()))return false;
   if(selection_.track!=index){selection_.track=index;selection_.layer=-1;selection_.zone=-1;}
-  selection_.focus=Focus::instrument;normalise();return true;
+  selection_.focus=Focus::track;normalise();return true;
  }
  bool selectLayer(int index){
   auto i=layers();if(!i||index<0||index>=int(i->layers.size()))return false;
   if(selection_.layer!=index){selection_.layer=index;selection_.zone=-1;}
-  selection_.focus=Focus::sound;normalise();return true;
+  selection_.focus=Focus::layer;normalise();return true;
  }
  bool selectZone(int index){
   auto w=zones();if(!w||index<0||index>=int(w->zones.size()))return false;
@@ -93,7 +93,9 @@ public:
   auto b=branch();
   switch(selection_.focus){
   case Focus::root:return b.root;
+  case Focus::track:
   case Focus::instrument:return b.instrument;
+  case Focus::layer:
   case Focus::sound:return b.sound;
   case Focus::waveform:return b.waveform;
   case Focus::sample:return b.sample;

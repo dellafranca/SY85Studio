@@ -47,7 +47,7 @@ template<size_t N> constexpr std::array<Rect,N> grid(Rect r,int columns,int gap=
 struct WorkspaceLayout {
  Rect canvas,sidebar;
  std::array<Rect,laneCount> lanes,labels,contents;
- Rect arrangement,trackHeading,instrument,sound,waveform,sample,zones,inspectorNavigation;
+ Rect arrangement,arrangementHeading,trackHeading,instrument,sound,waveform,sample,zones,inspectorNavigation;
  std::array<Rect,16> tracks;
  std::array<Rect,4> layers;
  Rect selectedHeading,selectedTitle,context,details,audition,assignHeading,search,targets,assign,detach,enable,draftHeading,
@@ -60,7 +60,7 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  WorkspaceLayout l;Rect available=inset({0,0,std::max(0,width),std::max(0,height)},2,2);
  const int sideWidth=std::min(std::max(0,available.w-164),std::clamp(available.w*33/100,272,400));
  l.sidebar=takeRight(available,sideWidth,12);l.canvas=available;
- const int first=arrangement?1:2; // Arrangement occupies the left of the Tracks lane.
+ const int first=arrangement?1:2; // Arrangement and Tracks share a band, with the root above its strips.
  auto rows=l.canvas;
  const int gap=std::clamp(rows.h/27,12,23); // visible inter-tier wiring gutters
  const int labelWidth=std::clamp(rows.w/6,96,118);
@@ -73,7 +73,7 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  const int soundHeight=std::min(rows.h,std::max(soundMin,(rows.h-gap*(count-1))/count));
  for(int i=first;i<int(laneCount);++i){
   const int preceding=int(laneCount)-i-1;
-  const int h=preceding?(rows.h-soundHeight-gap*preceding)/preceding:rows.h;
+  const int h=preceding?(rows.h-soundHeight-gap*preceding+(arrangement&&i==first?70:0))/preceding:rows.h;
   auto band=takeTop(rows,h,gap);
   l.lanes[size_t(i)]=band;auto inside=inset(band,8,6);
   l.labels[size_t(i)]=takeLeft(inside,labelWidth,6);l.contents[size_t(i)]=inside;
@@ -81,9 +81,12 @@ inline WorkspaceLayout workspace(int width,int height,bool arrangement,bool edit
  auto content=[&](Tier t){return l.contents[size_t(t)];};
  l.instrument=content(Tier::instrument);
  if(arrangement){
-  l.arrangement=l.labels[size_t(Tier::track)];
   auto& trackContent=l.contents[size_t(Tier::track)];
-  l.trackHeading=takeTop(trackContent,18,10); // header and visible routing gutter
+  auto labels=l.labels[size_t(Tier::track)];
+  const int banner=std::clamp(trackContent.h/4,30,42);
+  l.arrangement=takeTop(trackContent,banner,14);
+  l.arrangementHeading=takeTop(labels,banner,14);
+  l.trackHeading=labels;
  }
  auto soundGroup=content(Tier::sound);
  if(hasZones)l.zones=takeBottom(soundGroup,25,4);
@@ -137,12 +140,16 @@ inline Connector downConnector(Rect from,Rect to,Rect fromLane,Rect toLane,Rect 
  p.push_back({tx,to.y});
  return p;
 }
-// A compact Song/Arrangement card feeds the channel strips on its right.
-// Approach both rows of strips via the same clear left-hand routing rail.
+// The full-width Arrangement banner feeds the strips below via a shared bus.
 inline Connector arrangementConnector(Rect root,Rect track,Rect content){
- if(root.empty()||track.empty()||content.empty()||root.right()>=track.x)return {};
- const int rail=content.x-3, bus=track.y-5, y=root.y+root.h/2;
- return {{root.right(),y},{rail,y},{rail,bus},{track.x+track.w/2,bus},{track.x+track.w/2,track.y}};
+ if(root.empty()||track.empty()||content.empty()||root.bottom()>=track.y)return {};
+ const int x=root.x+root.w/2,tx=track.x+track.w/2,bus=(root.bottom()+content.y)/2;
+ Connector p{{x,root.bottom()},{x,bus}};
+ if(track.y>content.y+5){
+  const int rail=content.x-4,turn=track.y-5;
+  p.push_back({rail,bus});p.push_back({rail,turn});p.push_back({tx,turn});
+ }else p.push_back({tx,bus});
+ p.push_back({tx,track.y});return p;
 }
 inline Connector soundConnector(Rect from,Rect to){
  if(from.empty()||to.empty())return {};
@@ -194,6 +201,8 @@ inline std::string assetStatus(const HierarchyView& view,Id id,std::string fallb
 }
 inline Tier focusTier(const HierarchyView& v){
  switch(v.selection().focus){
+ case Focus::track:return Tier::track;
+ case Focus::layer:return Tier::layer;
  case Focus::instrument:return Tier::instrument;
  case Focus::sound:return Tier::sound;
  case Focus::waveform:return Tier::waveform;
@@ -204,9 +213,9 @@ inline Tier focusTier(const HierarchyView& v){
 }
 inline std::string contextText(const HierarchyView& v){
  auto b=v.branch();auto s=v.selection();
- if(s.focus==Focus::instrument&&b.track)
+ if(s.focus==Focus::track&&b.track)
   return "Track "+std::to_string(s.track+1)+" | Ch "+std::to_string(b.track->channel)+" | Level "+std::to_string(b.track->volume)+(b.track->enabled?" | On":" | Off");
- if(s.focus==Focus::sound&&b.layer)
+ if(s.focus==Focus::layer&&b.layer)
   return "Layer "+std::string(1,char('A'+s.layer))+(b.layer->enabled?" | On":" | Off")+" | Key "+std::to_string(b.layer->low)+"-"+std::to_string(b.layer->high)+" | Vel "+std::to_string(b.layer->velocityLow)+"-"+std::to_string(b.layer->velocityHigh);
  if(s.focus==Focus::sample&&b.zone)
   return "Zone "+std::to_string(s.zone+1)+" | Key "+std::to_string(b.zone->low)+"-"+std::to_string(b.zone->high);

@@ -83,7 +83,8 @@ inline bool nativeSoundAssetRoot(const HierarchyView& view){
   soundParameterSource(view.project().graph,branch.sound)!=nullptr;
 }
 inline bool nativeSoundRoot(const HierarchyView& view){
- return view.selection().focus==Focus::sound&&nativeSoundAssetRoot(view);
+ const auto f=view.selection().focus;
+ return (f==Focus::sound||f==Focus::root||f==Focus::instrument||f==Focus::layer)&&nativeSoundAssetRoot(view);
 }
 struct SoundEditTicket {
  uint64_t epoch=0,generation=0;

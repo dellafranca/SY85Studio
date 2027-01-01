@@ -14,15 +14,23 @@ inline bool performanceInstrument(const HierarchyView& view){
 inline std::vector<InspectorPage> inspectorPages(const HierarchyView& view){
  auto b=view.branch();auto s=view.selection();
  std::vector<InspectorPage> pages;
- if(s.focus==Focus::root&&view.tracks()){pages.push_back(InspectorPage::track);}
- else if(s.focus==Focus::root||s.focus==Focus::instrument){
-  if(b.track)pages.push_back(InspectorPage::track);
+ if(s.focus==Focus::root&&view.tracks()){
+  if(trackMixSource(view.project().graph,b.root))pages.push_back(InspectorPage::track);
+ }else if(s.focus==Focus::track){
+  if(trackMixSource(view.project().graph,b.root))pages.push_back(InspectorPage::track);
   if(performanceInstrument(view))pages.push_back(InspectorPage::instrument);
-  else if(b.sound){pages.push_back(InspectorPage::sound);pages.push_back(InspectorPage::waveform);}
- }else if(s.focus==Focus::sound||s.focus==Focus::waveform){
-  if(b.layer&&performanceInstrument(view)){pages.push_back(InspectorPage::layer);pages.push_back(InspectorPage::ranges);}
-  if(b.sound){pages.push_back(InspectorPage::sound);pages.push_back(InspectorPage::waveform);}
- }
+  else if(b.sound)pages.push_back(InspectorPage::sound);
+ }else if(s.focus==Focus::root||s.focus==Focus::instrument){
+  if(performanceInstrument(view))pages.push_back(InspectorPage::instrument);
+  else if(b.sound)pages.push_back(InspectorPage::sound);
+ }else if(s.focus==Focus::layer){
+  if(b.layer&&performanceInstrument(view)){
+   pages.push_back(InspectorPage::layer);
+   if(performanceMixSource(view.project().graph,b.instrument))pages.push_back(InspectorPage::ranges);
+  }
+  if(b.sound)pages.push_back(InspectorPage::sound);
+ }else if(s.focus==Focus::sound&&b.sound)pages.push_back(InspectorPage::sound);
+ else if(s.focus==Focus::waveform&&soundParameterSource(view.project().graph,b.sound))pages.push_back(InspectorPage::waveform);
  pages.push_back(InspectorPage::details);return pages;
 }
 }

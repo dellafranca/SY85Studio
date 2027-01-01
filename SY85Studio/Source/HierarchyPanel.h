@@ -32,7 +32,8 @@ class HierarchyPanel final : public juce::Component {
  PerformanceInspector performanceInspector;
  TrackInspector trackInspector;
  sy85::ui::WaveformBrowser waveInspector;
- juce::ComboBox contextPicker;
+ std::array<HierarchyAction,4> contextTabs;
+ std::vector<sy85::studio::InspectorPage> contextPages;
  bool showWaveInspector=false,showPerformanceRanges=false;
  using InspectorPage=sy85::studio::InspectorPage;
  int mixerTrack=-2; // closed, arrangement overview (-1), or track 0..15
@@ -47,14 +48,15 @@ class HierarchyPanel final : public juce::Component {
  juce::ComboBox targets;
  juce::Label draftStatus;
  std::vector<Id> targetIds;
- bool trackChosen()const{return view.selection().focus==Focus::instrument&&view.branch().track.has_value();}
- bool layerChosen()const{return view.selection().focus==Focus::sound&&view.branch().layer.has_value();}
+ bool trackChosen()const{return view.selection().focus==Focus::track&&view.branch().track.has_value();}
+ bool layerChosen()const{return (view.selection().focus==Focus::layer||view.selection().focus==Focus::sound)&&view.branch().layer.has_value();}
  void startDraft(Project p){
   if(draft||fileBusy)return;
   source=view.project();sourceSelection=view.selection();
   draft.emplace(std::move(p));
   searchAssets.setText({},false);
   view=sy85::studio::HierarchyView(draft->project(),source->active==draft->project().active?*sourceSelection:sy85::studio::HierarchySelection{});
+  if(source->active!=draft->project().active)selectDefaultInspector();
   refresh();resized();changed();
  }
  void changed(){if(onDraftChanged)onDraftChanged(view.project(),draft.has_value());}
@@ -172,7 +174,7 @@ class HierarchyPanel final : public juce::Component {
    status("Discard all draft edits? Save first, or click Confirm discard.");return;
   }
   view=sy85::studio::HierarchyView(std::move(*source),*sourceSelection);
-  draft.reset();source.reset();sourceSelection.reset();refresh();resized();changed();
+  draft.reset();source.reset();sourceSelection.reset();selectDefaultInspector();refresh();resized();changed();
  }
  void refreshTargets(){
   const auto branch=view.branch();
@@ -261,27 +263,17 @@ class HierarchyPanel final : public juce::Component {
   card.setCard(tier,juce::String(shortName(view,id,std::move(fallback))),juce::String(detail),
    juce::String(view.caption(id,"No asset at this position")),selected,clickable,!id,false,false,grouped?juce::String(sy85::studio::presentation::style(tier).name):juce::String{});
  }
- void focus(Focus f){showWaveInspector=false;showSoundInspector=false;performanceLayer=-2;mixerTrack=-2;view.focus(f);refresh();}
- void openPerformanceInspector(int layer,bool ranges=false){
-  showPerformanceRanges=ranges&&layer>=0;
-  mixerTrack=-2;showSoundInspector=showWaveInspector=false;
-  performanceLayer=sy85::studio::performanceInstrument(view)?layer:-2;
-  refresh();
- }
+ void focus(Focus f){view.focus(f);selectDefaultInspector();refresh();}
  bool performanceContext()const{
   if(performanceLayer<-1||performanceLayer>=4||!sy85::studio::performanceInstrument(view))return false;
   const auto selection=view.selection();
-  return performanceLayer<0?(selection.focus==Focus::root||selection.focus==Focus::instrument):
-   selection.focus==Focus::sound&&selection.layer==performanceLayer;
+  return performanceLayer<0?(selection.focus==Focus::root||selection.focus==Focus::instrument||selection.focus==Focus::track):
+   selection.focus==Focus::layer&&selection.layer==performanceLayer;
  }
  bool trackContext()const{
   if(mixerTrack<-1||mixerTrack>=16||!view.tracks()||!sy85::studio::trackMixSource(view.project().graph,view.project().active))return false;
   const auto selection=view.selection();
-  return mixerTrack<0?selection.focus==Focus::root:selection.focus==Focus::instrument&&selection.track==mixerTrack;
- }
- void openTrackInspector(int track){
-  showSoundInspector=showWaveInspector=false;performanceLayer=-2;
-  mixerTrack=sy85::studio::trackMixSource(view.project().graph,view.project().active)?track:-2;refresh();
+  return mixerTrack<0?selection.focus==Focus::root:selection.focus==Focus::track&&selection.track==mixerTrack;
  }
  void refreshTrackInspector(){
   using namespace sy85::studio;
@@ -373,18 +365,18 @@ class HierarchyPanel final : public juce::Component {
   auto* raw=performanceMixSource(view.project().graph,view.branch().instrument);
   return raw&&*raw==expected&&onPerformanceDragBegin(*performanceTicket,expected,key);
  }
- void openSoundInspector(){
-  if(!view.branch().sound){focus(Focus::sound);return;}
-  showWaveInspector=false;performanceLayer=-2;mixerTrack=-2;view.focus(Focus::sound);showSoundInspector=true;refresh();
- }
  void refreshSoundInspector(){
   using namespace sy85::studio;
-  if(!showSoundInspector||view.selection().focus!=Focus::sound||!view.branch().sound){
+  if(!showSoundInspector||!view.branch().sound){
    soundTicket.reset();soundInspector.setVisible(false);return;
   }
   const auto b=view.branch();
   SoundInspector::Context c;
-  c.name=juce::String(sy85::studio::presentation::shortName(view,b.sound));c.draft=draft.has_value();
+  c.name=juce::String(sy85::studio::presentation::shortName(view,b.sound));
+  const auto pick=view.selection();
+  if(pick.focus==Focus::layer)c.name="Layer "+juce::String(std::string(1,char('A'+pick.layer)))+" - "+c.name;
+  else if(pick.focus==Focus::track)c.name="Track "+juce::String(pick.track+1)+" - "+c.name;
+  c.draft=draft.has_value();
   auto* raw=soundParameterSource(view.project().graph,b.sound);
   if(raw)c.raw=*raw;
   const bool busy=fileBusy||auditionBusy;
@@ -394,7 +386,7 @@ class HierarchyPanel final : public juce::Component {
   const bool shared=soundShared(view.project().graph,b.sound);
   c.writable=raw&&!busy&&(c.live||(draft&&!shared));
   c.canDraft=!draft&&!busy&&raw;
-  c.canCopy=draft&&shared&&b.layer.has_value()&&!busy&&view.project().graph.usedBy(b.instrument).size()<=1;
+  c.canCopy=draft&&shared&&layerChosen()&&b.layer.has_value()&&!busy&&view.project().graph.usedBy(b.instrument).size()<=1;
   c.canAudition=!busy&&bool(onAudition)&&!voiceAuditionCandidate(view).empty();
   c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(false));
   c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onSoundHistoryAvailable&&onSoundHistoryAvailable(true));
@@ -417,7 +409,7 @@ class HierarchyPanel final : public juce::Component {
  }
  void parameterEdited(const sy85::studio::Bytes& expected,int index,int value){
   using namespace sy85::studio;
-  if(!showSoundInspector||fileBusy||auditionBusy||view.selection().focus!=Focus::sound)return;
+  if(!showSoundInspector||fileBusy||auditionBusy)return;
   const auto b=view.branch();auto* node=view.node(b.sound);
   auto* raw=soundParameterSource(view.project().graph,b.sound);
   if(!node||!raw||*raw!=expected){refresh();soundInspector.notice("Sound changed. Select the parameter again.");return;}
@@ -463,10 +455,6 @@ class HierarchyPanel final : public juce::Component {
   auto expected=*raw;auto ticket=*soundTicket;
   return onSoundHistory(ticket,expected,redoAction);
  }
- void openWaveInspector(){
-  if(!view.branch().sound){focus(Focus::waveform);return;}
-  showSoundInspector=false;performanceLayer=mixerTrack=-2;view.focus(Focus::waveform);showWaveInspector=true;refresh();
- }
  void refreshWaveInspector(){
   using namespace sy85::studio;
   waveInspector.setVisible(showWaveInspector&&view.branch().sound!=0);
@@ -477,51 +465,58 @@ class HierarchyPanel final : public juce::Component {
    ready?juce::String{}:juce::String("Read only — verified current Voice required"));
   waveInspector.toFront(false);
  }
- void chooseInspector(InspectorPage page){
-  using namespace sy85::studio;
-  if(fileBusy||auditionBusy)return;
-  const auto b=view.branch();const auto s=view.selection();
-  if(page==InspectorPage::track){view.focus(s.focus==Focus::root?Focus::root:Focus::instrument);openTrackInspector(s.focus==Focus::root?-1:s.track);}
-  else if(page==InspectorPage::instrument){view.focus(b.track?Focus::instrument:Focus::root);openPerformanceInspector(-1);}
-  else if(page==InspectorPage::layer||page==InspectorPage::ranges){view.focus(Focus::sound);openPerformanceInspector(s.layer,page==InspectorPage::ranges);}
-  else if(page==InspectorPage::sound)openSoundInspector();
-  else if(page==InspectorPage::waveform)openWaveInspector();
-  else focus(s.focus);
- }
- void refreshContextPicker(){
-  using namespace sy85::studio;
-  const auto pages=inspectorPages(view);
-  contextPicker.clear(juce::dontSendNotification);
-  for(auto pg:pages){
-   juce::String name;
-   switch(pg){
-    case InspectorPage::track:name=view.selection().focus==Focus::root?"Arrangement mixer":"Track mixer";break;
-    case InspectorPage::instrument:name="Instrument parameters";break;
-    case InspectorPage::layer:name="Layer mix";break;
-    case InspectorPage::ranges:name="Key / velocity range";break;
-    case InspectorPage::sound:name="Voice synthesis";break;
-    case InspectorPage::waveform:name="Waveform";break;
-    default:name="Details / assignments";break;
-   }
-   contextPicker.addItem(name,int(pg));
-  }
-  const auto current=showWaveInspector?InspectorPage::waveform:showSoundInspector?InspectorPage::sound:
+ InspectorPage activeInspector()const{
+  return showWaveInspector?InspectorPage::waveform:showSoundInspector?InspectorPage::sound:
    mixerTrack>=-1?InspectorPage::track:performanceLayer>=0?(showPerformanceRanges?InspectorPage::ranges:InspectorPage::layer):performanceLayer==-1?InspectorPage::instrument:InspectorPage::details;
-  contextPicker.setSelectedId(std::find(pages.begin(),pages.end(),current)!=pages.end()?int(current):int(InspectorPage::details),juce::dontSendNotification);
-  contextPicker.setVisible(view.project().active!=0);contextPicker.setEnabled(!fileBusy&&!auditionBusy&&pages.size()>1);
+ }
+ void setInspectorPage(InspectorPage page){
+  const auto s=view.selection();
+  showSoundInspector=page==InspectorPage::sound;showWaveInspector=page==InspectorPage::waveform;
+  mixerTrack=page==InspectorPage::track?(s.focus==Focus::root?-1:s.track):-2;
+  performanceLayer=page==InspectorPage::instrument?-1:page==InspectorPage::layer||page==InspectorPage::ranges?s.layer:-2;
+  showPerformanceRanges=page==InspectorPage::ranges;
+ }
+ void selectDefaultInspector(){setInspectorPage(sy85::studio::inspectorPages(view).front());}
+ void chooseInspector(InspectorPage page){
+  if(fileBusy||auditionBusy)return;
+  const auto allowed=sy85::studio::inspectorPages(view);
+  if(std::find(allowed.begin(),allowed.end(),page)==allowed.end())return;
+  setInspectorPage(page);refresh();
+ }
+ void refreshContextTabs(){
+  contextPages=sy85::studio::inspectorPages(view);
+  for(size_t i=0;i<contextTabs.size();++i){
+   auto& tab=contextTabs[i];
+   const bool visible=contextPages.size()>1&&i<contextPages.size();
+   tab.setVisible(visible);if(!visible)continue;
+   const auto pg=contextPages[i];juce::String name;
+   switch(pg){
+    case InspectorPage::track:name=view.selection().focus==Focus::root?"Mixer":"Track mix";break;
+    case InspectorPage::instrument:name="Instrument";break;
+    case InspectorPage::layer:name="Layer mix";break;
+    case InspectorPage::ranges:name="Key / vel";break;
+    case InspectorPage::sound:name="Synthesis";break;
+    case InspectorPage::waveform:name="Waveform";break;
+    default:name="Details";break;
+   }
+   tab.setButtonText(name);tab.setToggleState(pg==activeInspector(),juce::dontSendNotification);
+   tab.setEnabled(!fileBusy&&!auditionBusy);tab.toFront(false);
+  }
  }
  void refresh(){
   using namespace sy85::studio::presentation;
+  const auto allowed=sy85::studio::inspectorPages(view);
+  if(std::find(allowed.begin(),allowed.end(),activeInspector())==allowed.end())selectDefaultInspector();
   const auto b=view.branch();const auto pick=view.selection();
   const auto* a=view.tracks();
   root.setVisible(true);
-  assetCard(root,a?Tier::arrangement:Tier::instrument,b.root,"No selected asset",pick.focus==Focus::root||(!a&&pick.focus==Focus::instrument),b.root!=0,a!=nullptr);
+  assetCard(root,a?Tier::arrangement:Tier::instrument,b.root,"No selected asset",pick.focus==Focus::root||(!a&&pick.focus==Focus::instrument),b.root!=0);
   for(int i=0;i<int(tracks.size());++i){
    tracks[i].setVisible(a!=nullptr);
    if(a)tracks[i].setCard(Tier::track,juce::String(i+1),a->tracks[i].enabled?"ON":"OFF",
-    juce::String(view.trackText(i)),pick.track==i,true,!a->tracks[i].enabled,true);
+    juce::String(view.trackText(i)),pick.focus==Focus::track&&pick.track==i,true,!a->tracks[i].enabled,true);
   }
-  assetCard(instrument,Tier::instrument,b.instrument,"Unassigned",pick.focus==Focus::instrument&&mixerTrack<0,b.instrument!=0);
+  assetCard(instrument,Tier::instrument,b.instrument,"Unassigned",pick.focus==Focus::instrument,b.instrument!=0);
   instrument.setVisible(a!=nullptr);
   const auto* inst=view.layers();
   for(int i=0;i<int(layers.size());++i){
@@ -529,17 +524,17 @@ class HierarchyPanel final : public juce::Component {
    heading+=inst?(inst->layers[i].enabled?"  ON":"  OFF"):"  -";
    auto detail=inst?shortName(view,inst->layers[i].sound):"Unavailable";
    bool incomplete=inst&&view.node(inst->layers[i].sound)&&view.node(inst->layers[i].sound)->origin.unresolved;
-   layers[i].setCard(Tier::layer,juce::String(heading),juce::String(detail),juce::String(view.layerText(i)+(incomplete?" | Incomplete dependencies":"")),inst&&pick.layer==i,inst!=nullptr,
+   layers[i].setCard(Tier::layer,juce::String(heading),juce::String(detail),juce::String(view.layerText(i)+(incomplete?" | Incomplete dependencies":"")),inst&&pick.focus==Focus::layer&&pick.layer==i,inst!=nullptr,
     !inst||!inst->layers[i].enabled,false,incomplete);
   }
-  assetCard(sound,Tier::sound,b.sound,"Unassigned",pick.focus==Focus::sound&&performanceLayer<0,b.layer.has_value(),true);
+  assetCard(sound,Tier::sound,b.sound,"Unassigned",pick.focus==Focus::sound,b.layer.has_value(),true);
   assetCard(waveform,Tier::waveform,b.waveform,"Unavailable",pick.focus==Focus::waveform,b.sound!=0,true);
-  assetCard(sample,Tier::sample,b.sample,"Unavailable",pick.focus==Focus::sample,b.zone.has_value(),true);
+  assetCard(sample,Tier::sample,b.sample,"Unavailable",pick.focus==Focus::sample,b.sound!=0,true);
   zones.clear(juce::dontSendNotification);
   const auto* w=view.zones();const bool hasZones=w&&!w->zones.empty();
   if(w)for(int i=0;i<int(w->zones.size());++i)zones.addItem(juce::String(view.zoneText(i)),i+1);
   zones.setEnabled(hasZones);zones.setVisible(hasZones);
-  zones.setTextWhenNothingSelected("Select sample zone");
+  zones.setTextWhenNothingSelected("Select sample zone");zones.setTooltip("Sample zone: choose the key range and its source sample");
   if(pick.zone>=0)zones.setSelectedId(pick.zone+1,juce::dontSendNotification);
   auto tier=focusTier(view);
   for(auto* c:std::initializer_list<juce::Component*>{&selectedHeading,&selectedTitle,&selectedContext,&inspector,&draftHeading,&draftStatus})c->setVisible(true);
@@ -549,20 +544,23 @@ class HierarchyPanel final : public juce::Component {
   selectedTitle.setTooltip(juce::String(view.caption(view.focusedId())));
   selectedContext.setText(juce::String(contextText(view)),juce::dontSendNotification);
   selectedContext.setTooltip(juce::String(contextText(view)));
-  inspector.setText(juce::String(view.selectedDetailsText(false)),false);
+  auto details=juce::String(view.selectedDetailsText(false));
+  if(pick.focus==Focus::waveform&&!b.waveform)details="No waveform data for this Sound. Attach an addressed patch backup in Tools to resolve it.\n\n"+details;
+  if(pick.focus==Focus::sample&&!b.sample)details="No mapped sample zone. Preset waveforms do not expose their PCM samples.\n\n"+details;
+  inspector.setText(details,false);
   audition.setVisible(bool(onAudition)&&pick.focus==Focus::sound);
   soundParameters.setVisible(false);
   auto candidate=sy85::studio::voiceAuditionCandidate(view);
   audition.setEnabled(!auditionBusy&&!candidate.empty()&&!fileBusy);
   audition.setTooltip(candidate.empty()?"Normal Voice backup and matching preset waveform required. Import a local bank and assign a backed-up Sound.":"Temporary Voice edit-buffer audition; original verified and restored. Main editor must be in Voice mode.");
   refreshDraft();
-  refreshSoundInspector();refreshPerformanceInspector();refreshTrackInspector();refreshWaveInspector();refreshContextPicker();
+  refreshSoundInspector();refreshPerformanceInspector();refreshTrackInspector();refreshWaveInspector();refreshContextTabs();
   if(soundInspector.isVisible()||performanceInspector.isVisible()||trackInspector.isVisible()||waveInspector.isVisible()){
    for(auto* c:std::initializer_list<juce::Component*>{&selectedHeading,&selectedTitle,&selectedContext,&inspector,&draftHeading,&draftStatus,
     &audition,&soundParameters,&assignHeading,&searchAssets,&targets,&assign,&detach,&enable,&edit,&open,&save,&discard,&undo,&redo,&importLibrary,&importSyx})
     c->setVisible(false);
   }
-  contextPicker.toFront(false);resized();repaint();
+  resized();repaint();
  }
  static void wire(juce::Graphics& g,const sy85::studio::presentation::Connector& route,bool selected){
   if(route.size()<2)return;
@@ -633,7 +631,7 @@ public:
   return !draft&&!fileBusy&&!auditionBusy&&soundInspector.isShowing()&&showSoundInspector&&
    soundTicket&&sy85::studio::nativeSoundRoot(view);
  }
- bool soundInteracting()const{return contextPicker.isPopupActive()||(waveInspector.isVisible()&&waveInspector.interacting())||(soundInspector.isVisible()&&soundInspector.interacting())||(performanceInspector.isVisible()&&performanceInspector.interacting())||(trackInspector.isVisible()&&trackInspector.interacting());}
+ bool soundInteracting()const{return (waveInspector.isVisible()&&waveInspector.interacting())||(soundInspector.isVisible()&&soundInspector.interacting())||(performanceInspector.isVisible()&&performanceInspector.interacting())||(trackInspector.isVisible()&&trackInspector.interacting());}
  void refreshSoundReadiness(){if(soundInteracting())return;if(soundInspector.isVisible())refreshSoundInspector();if(performanceInspector.isVisible())refreshPerformanceInspector();if(trackInspector.isVisible())refreshTrackInspector();if(waveInspector.isVisible())refreshWaveInspector();}
  void soundNotice(juce::String message){if(soundInspector.isVisible())soundInspector.notice(message);else if(performanceInspector.isVisible())performanceInspector.notice(message);else if(trackInspector.isVisible())trackInspector.notice(message);}
 
@@ -648,10 +646,9 @@ public:
   }
   style(audition);addChildComponent(audition);audition.setEmphasis(true);
   style(soundParameters);addChildComponent(soundParameters);soundParameters.setEmphasis(true);
-  soundParameters.onClick=[this]{openSoundInspector();};
+  soundParameters.onClick=[this]{focus(Focus::sound);};
   addChildComponent(soundInspector);addChildComponent(performanceInspector);addChildComponent(trackInspector);addChildComponent(waveInspector);
-  addChildComponent(contextPicker);contextPicker.setTooltip("Choose the editable properties of the selected graph object");
-  contextPicker.onChange=[this]{chooseInspector(InspectorPage(contextPicker.getSelectedId()));};
+  for(size_t i=0;i<contextTabs.size();++i){auto& tab=contextTabs[i];style(tab);addChildComponent(tab);tab.onClick=[this,i]{if(i<contextPages.size())chooseInspector(contextPages[i]);};}
   waveInspector.onStage=[this](int n){
    using namespace sy85::studio;
    if(!showWaveInspector||draft||fileBusy||auditionBusy||!nativeSoundAssetRoot(view)||!onSoundBinding||!onWaveStage)return;
@@ -683,20 +680,20 @@ public:
   soundInspector.onLiveValue=[this](int index,int value,bool final){if(onSoundDragValue)onSoundDragValue(index,value,final);};
   soundInspector.onParameter=[this](const auto& expected,int i,int value){parameterEdited(expected,i,value);};
   audition.onClick=[this]{if(!auditionBusy&&!fileBusy&&onAudition){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}};
-  root.onClick=[this]{view.focus(Focus::root);if(view.tracks())openTrackInspector(-1);else if(sy85::studio::performanceInstrument(view))openPerformanceInspector(-1);else openSoundInspector();};
-  instrument.onClick=[this]{view.focus(Focus::instrument);if(sy85::studio::performanceInstrument(view))openPerformanceInspector(-1);else openSoundInspector();};
-  sound.onClick=[this]{openSoundInspector();};waveform.onClick=[this]{openWaveInspector();};sample.onClick=[this]{focus(Focus::sample);};
+  root.onClick=[this]{focus(Focus::root);};
+  instrument.onClick=[this]{focus(Focus::instrument);};
+  sound.onClick=[this]{focus(Focus::sound);};waveform.onClick=[this]{focus(Focus::waveform);};sample.onClick=[this]{focus(Focus::sample);};
   for(auto* l:{&selectedHeading,&selectedTitle,&selectedContext,&assignHeading,&draftHeading}){labelStyle(*l,13.0f);addAndMakeVisible(*l);}
   labelStyle(selectedHeading,14.0f,true);labelStyle(selectedTitle,18.0f,true);labelStyle(assignHeading,13.0f,true);labelStyle(draftHeading,13.0f,true);
   selectedContext.setColour(juce::Label::textColourId,StudioLook::muted());
   draftHeading.setText("Draft actions",juce::dontSendNotification);
   for(int i=0;i<int(tracks.size());++i){
    auto& t=tracks[i];t.setWantsKeyboardFocus(true);addAndMakeVisible(t);
-   t.onClick=[this,i]{if(view.selectTrack(i))openTrackInspector(i);};
+   t.onClick=[this,i]{if(view.selectTrack(i)){selectDefaultInspector();refresh();}};
   }
   for(int i=0;i<int(layers.size());++i){
    auto& l=layers[i];l.setWantsKeyboardFocus(true);addAndMakeVisible(l);
-   l.onClick=[this,i]{if(view.selectLayer(i)){if(sy85::studio::performanceInstrument(view))openPerformanceInspector(i);else openSoundInspector();}};
+   l.onClick=[this,i]{if(view.selectLayer(i)){selectDefaultInspector();refresh();}};
   }
   zones.onChange=[this]{if(view.selectZone(zones.getSelectedId()-1)){showSoundInspector=showWaveInspector=false;performanceLayer=-2;mixerTrack=-2;refresh();}};
   addAndMakeVisible(zones);
@@ -741,8 +738,9 @@ public:
   if(hasDraft()||auditionBusy)return false;
   auto before=sy85::studio::currentWorkspaceRoot(view.project()),after=sy85::studio::currentWorkspaceRoot(project);
   const bool same=before&&after&&sy85::studio::sameWorkspaceRoot(*before,*after);
-  if(!same){showSoundInspector=showWaveInspector=false;performanceLayer=mixerTrack=-2;}
+  const auto previous=view.selection();
   view=sy85::studio::HierarchyView(std::move(project),selected);
+  if(!same||previous!=view.selection())selectDefaultInspector();
   refresh();changed();return true;
  }
  bool chooseRoot(Id id){
@@ -750,12 +748,12 @@ public:
   showSoundInspector=showWaveInspector=false;performanceLayer=-2;mixerTrack=-2;
   if(draft){
    if(!draft->chooseRoot(id,draft->generation()))return false;
-   view=sy85::studio::HierarchyView(draft->project());
+   view=sy85::studio::HierarchyView(draft->project());selectDefaultInspector();
    refresh();changed();return true;
   }
   auto project=view.project();
   if(!sy85::studio::selectWorkspaceRoot(project,id))return false;
-  return setSnapshot(std::move(project));
+  const bool ok=setSnapshot(std::move(project));if(ok){selectDefaultInspector();refresh();}return ok;
  }
  bool graphHistory(bool redoAction){
   using namespace sy85::studio;
@@ -778,12 +776,17 @@ public:
    auto left=r.removeFromLeft(4.0f);g.setColour(tint.withAlpha(.85f));g.fillRoundedRectangle(left.reduced(0,3),2.0f);
    g.setColour(tint);g.setFont(juce::Font(juce::FontOptions(13.0f,juce::Font::bold)));
    auto label=tier==Tier::track?bounds(layout.trackHeading):bounds(layout.labels[i]);
+   if(tier==Tier::track){
+    auto heading=bounds(layout.arrangementHeading);const auto colour=tierColour(Tier::arrangement);
+    drawHierarchyGlyph(g,Tier::arrangement,heading.removeFromLeft(22).toFloat().reduced(2,0),colour);
+    g.setColour(colour);g.drawFittedText("Arrangement",heading,juce::Justification::centredLeft,1,.70f);
+   }
    if(tier!=Tier::track&&label.getHeight()>40){
     auto icon=juce::Rectangle<float>(24,24).withCentre({float(label.getX()+13),float(label.getCentreY()-15)});
     drawHierarchyGlyph(g,tier,icon,tint);label=label.withY(label.getCentreY()+2).withHeight(20);
    }else if(tier==Tier::track){drawHierarchyGlyph(g,tier,label.removeFromLeft(22).toFloat().reduced(2,0),tint);}
    g.setColour(tint);
-   g.drawText(juce::String(sy85::studio::presentation::style(tier).name),label,juce::Justification::centredLeft,true);
+   g.drawFittedText(juce::String(sy85::studio::presentation::style(tier).name),label,juce::Justification::centredLeft,1,.70f);
   }
   auto side=bounds(layout.sidebar).toFloat();
   g.setColour(juce::Colour(0xff20282f));g.fillRoundedRectangle(side,8.0f);
@@ -818,7 +821,7 @@ public:
   if(b.sample)wire(g,soundConnector(layout.waveform,layout.sample),true);
  }
  void resized()override{
-  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible()||soundParameters.isVisible()||(!soundInspector.isVisible()&&view.selection().focus==Focus::sound),contextPicker.isVisible());
+  layout=sy85::studio::presentation::workspace(getWidth(),getHeight(),view.tracks()!=nullptr,draft.has_value(),zones.isVisible(),audition.isVisible()||soundParameters.isVisible()||(!soundInspector.isVisible()&&view.selection().focus==Focus::sound),contextPages.size()>1);
   auto place=[&](juce::Component& c,sy85::studio::presentation::Rect r){c.setBounds(bounds(r));};
   place(root,view.tracks()?layout.arrangement:layout.instrument);
   place(instrument,view.tracks()?layout.instrument:sy85::studio::presentation::Rect{});
@@ -831,9 +834,10 @@ public:
   auto actions=bounds(layout.audition);
   if(soundParameters.isVisible())soundParameters.setBounds(actions.removeFromLeft(actions.getWidth()/2).reduced(1));
   audition.setBounds(actions.reduced(1));
-  place(contextPicker,layout.inspectorNavigation);
+  auto nav=bounds(layout.inspectorNavigation);
+  if(contextPages.size()>1)for(size_t i=0;i<contextPages.size()&&i<contextTabs.size();++i)contextTabs[i].setBounds(nav.removeFromLeft(nav.getWidth()/int(contextPages.size()-i)).reduced(2,1));
   auto pages=bounds(layout.sidebar);
-  if(contextPicker.isVisible())pages=pages.withTop(bounds(layout.inspectorNavigation).getBottom()+5);
+  if(contextPages.size()>1)pages=pages.withTop(bounds(layout.inspectorNavigation).getBottom()+5);
   soundInspector.setBounds(pages);performanceInspector.setBounds(pages);trackInspector.setBounds(pages);waveInspector.setBounds(pages);
   place(assignHeading,layout.assignHeading);place(searchAssets,layout.search);place(targets,layout.targets);
   place(assign,layout.assign);place(detach,layout.detach);place(enable,layout.enable);

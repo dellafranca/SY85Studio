@@ -105,7 +105,7 @@ int main(int argc,char** argv){
  assert(d.project().graph.find(wave)->origin==p->graph.find(wave)->origin);
  assert(!d.editSoundParameter(sound,revision,0,105,d.generation()));
  HierarchyView revised(d.project());assert(revised.selectLayer(0)&&!nativeSoundRoot(revised));
- assert(!voiceAuditionCandidate(revised).empty());
+ revised.focus(Focus::sound);assert(!voiceAuditionCandidate(revised).empty());
  auto encoded=project::encode(d.project());assert(encoded&&project::decode(*encoded)==d.project());
  assert(d.undo(d.generation())&&d.project().graph.find(sound)->origin==p->graph.find(sound)->origin);
  assert(d.redo(d.generation())&&d.project().graph.find(sound)->origin.native[211]==cutoff);

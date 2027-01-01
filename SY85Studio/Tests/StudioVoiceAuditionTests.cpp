@@ -18,14 +18,14 @@ int main(int argc,char** argv){
  auto b=sy85::editVoice(a,70);
  Project p;dep::Index idx;Sy85Dependencies resolver(p.graph,idx);p.active=resolver.importVoice(b);
  HierarchyView view(p);
- assert(voiceAuditionCandidate(view).empty());assert(view.selectLayer(0));
+ assert(voiceAuditionCandidate(view).empty());assert(view.selectLayer(0));assert(voiceAuditionCandidate(view).empty());view.focus(Focus::sound);
  assert(voiceAuditionCandidate(view)==b&&view.project()==p);
  // Mismatched or missing sample/waveform metadata must not produce MIDI.
  auto broken=p;auto n=*broken.graph.find(view.branch().waveform);
  n.origin.native[2]=2;assert(broken.graph.replace(n.id,n.revision,n.name,n.asset,n.origin));
- HierarchyView wrong(broken);wrong.selectLayer(0);assert(voiceAuditionCandidate(wrong).empty());
+ HierarchyView wrong(broken);wrong.selectLayer(0);wrong.focus(Focus::sound);assert(voiceAuditionCandidate(wrong).empty());
  auto other=p;auto sn=*other.graph.find(view.branch().sound);sn.origin.unresolved=true;
- assert(other.graph.replace(sn.id,sn.revision,sn.name,sn.asset,sn.origin));HierarchyView missing(other);missing.selectLayer(0);
+ assert(other.graph.replace(sn.id,sn.revision,sn.name,sn.asset,sn.origin));HierarchyView missing(other);missing.selectLayer(0);missing.focus(Focus::sound);
  assert(voiceAuditionCandidate(missing).empty());
  // Simulate device requests, backup, note and all timed handshakes.
  for(int scenario=0;scenario<10;++scenario){

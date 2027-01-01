@@ -1,4 +1,4 @@
-# Studio 2.0-dev.14 — one graph-based editing workspace
+# Studio 2.0-dev.15 — one graph-based editing workspace
 
 Hardware acceptance of dev.13: realtime controls and undo/redo confirmed by
 Sean on the connected SY85. Previous audible pan behaviour depends on FX
@@ -6,19 +6,24 @@ send and dry routing; no change to pan encoding in this pass.
 
 ## Graph-first interface
 
-- Arrangement and Tracks are one row: the compact Arrangement card feeds
-  channel strips through orthogonal routing rails. The selected path remains
+- Arrangement and Tracks share a band: a full-width Arrangement banner feeds
+  the strips below through an orthogonal bus. The selected path remains
   gold. Colour, labels and vector icons are complementary cues, not substitutes.
 - The main header is Browser and Tools. The former Hardware Editor, Librarian,
   Sample Tools, MIDI Diagnostics, dependency report, allocation preview,
   report copy, refresh and backup management are accessible through Tools.
   Graph returns from any secondary tool. The advanced hardware editor remains
   a fallback until the graph offers equivalent capability.
-- Select a Track for its mixer; the contextual inspector selector also exposes
-  the referenced Instrument parameters (Performance when applicable). Select
-  a Layer for layer mix, key/velocity ranges, Voice synthesis, waveform and
-  details / assignments. A single-Voice instrument goes directly to Voice
-  synthesis. The selector changes the current inspector, not hardware mode.
+- Click a graph tile to select it and open its primary inspector. The gold
+  path follows dependencies, while the outlined tile identifies the actual
+  selection. Only applicable inspector tabs appear: Track mix / Instrument
+  or Synthesis / Details; Layer mix / Key and velocity / Synthesis / Details.
+  Click Waveform or Sample directly for that dependency's inspector.
+  Voice synthesis has a labelled parameter-group selector only when native
+  data exists. Neither selecting a tile nor switching tabs changes native mode.
+- The main graph has no root dropdown. Tools > Graph tools > Local snapshots
+  offers deliberate offline snapshot selection and Follow current hardware
+  snapshot. Browser still selects patches using its existing hardware rules.
 - Key and velocity endpoints use the already tested Performance live route,
   enforce ordered inclusive endpoints, and synchronize the typed draft ranges
   with preserved wire bytes. They use the existing edit history/coalescer.
@@ -53,13 +58,16 @@ into contextual graph tools before removing the fallback.
 
 ## Windows + SY85 acceptance
 
-1. Start dev.14. Check the combined row, readable symbols, and gold routing
+1. Start dev.15. Check the combined band, readable symbols, and gold routing
    for all tracks including any wrapped row. Verify Browser and Tools are
    the only main header actions; Graph returns from advanced tools.
-2. Select a Track and try the context selector: mixer, Instrument parameters
-   or Voice synthesis (depending on assignment), details. Confirm navigation
+2. Select a Track and try the relevant tabs: Track mix, Instrument
+   or Synthesis (depending on assignment), Details. Click the Instrument,
+   Layer, Sound, Waveform and Sample tiles and verify that the outline stays
+   on the clicked tile even when changing tabs. Confirm navigation
    alone never changes the physical synth mode. Missing source data must
-   be read-only.
+   be read-only. Inspect other saved roots only through Tools > Graph tools >
+   Local snapshots; then follow the current hardware snapshot.
 3. On a verified Performance, select Layer A, edit volume and then
    Key / velocity range. Play keys to verify split, undo/redo and restore.
    Existing FX-send/pan behaviour is unchanged.

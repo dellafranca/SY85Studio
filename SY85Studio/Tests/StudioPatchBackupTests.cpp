@@ -55,6 +55,7 @@ int main(int argc,char** argv){
    assert(shortName(unresolved,b.sound).find("(factory)")!=std::string::npos);
    assert(assetStatus(unresolved,b.sound)=="Factory name only - unverified");
    HierarchyView v(*p);assert(nativePerformanceRoot(v)&&v.selectLayer(0));
+   assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::layer,InspectorPage::ranges,InspectorPage::sound,InspectorPage::details}));
    auto layer=v.branch();assert(v.name(layer.sound)=="My Voice");
    assert(v.node(layer.sound)->origin.native==voice&&!v.node(layer.sound)->origin.unresolved);
    assert(assetStatus(v,layer.sound)=="Archived candidate - unverified");
@@ -65,11 +66,17 @@ int main(int argc,char** argv){
   if(mode==2){
    HierarchyView unresolved(*prior);assert(unresolved.selectTrack(0));
    assert(shortName(unresolved,unresolved.branch().instrument).find("(factory)")!=std::string::npos);
-   HierarchyView v(*p);assert(nativeMultiRoot(v)&&v.selectTrack(0)&&v.name(v.branch().instrument)=="My Voice");
+   HierarchyView v(*p);assert(nativeMultiRoot(v)&&inspectorPages(v).front()==InspectorPage::track);
+   assert(v.selectTrack(0)&&v.name(v.branch().instrument)=="My Voice");
+   assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::sound,InspectorPage::details}));
    assert(v.selectTrack(1)&&v.name(v.branch().instrument)=="My Combo");
+   assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::instrument,InspectorPage::details}));
    assert(v.selectLayer(0)&&v.name(v.branch().sound)=="My Voice");
   }
-  if(mode==0){HierarchyView v(*p);assert(v.name(v.branch().sound)=="LiveEdit");}
+  if(mode==0){HierarchyView v(*p);assert(v.name(v.branch().sound)=="LiveEdit");
+   assert(inspectorPages(v).front()==InspectorPage::sound&&nativeSoundRoot(v));
+   v.focus(Focus::waveform);assert(inspectorPages(v).front()==InspectorPage::waveform&&!nativeSoundRoot(v));
+  }
   assert(mayReplacePatchBackup(after,after,{},true,false)); // remove metadata only
  }
  auto conflict=voice;name(conflict,"Other");add(backup,conflict);
@@ -87,12 +94,14 @@ int main(int argc,char** argv){
   auto inst=*context.graph.add("Performance",i,{"SY85","Performance | Missing backup",{},true});
   Arrangement a;a.tracks[0]={inst,true,1,100};context.active=*context.graph.add("Arrangement",a);
   HierarchyView nav(context);
-  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::details}));
+  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::details}));
   assert(nav.selectTrack(0));
-  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::instrument,InspectorPage::details}));
+  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::instrument,InspectorPage::details}));
   assert(nav.selectLayer(0));
-  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::layer,InspectorPage::ranges,InspectorPage::sound,InspectorPage::waveform,InspectorPage::details}));
-  nav.focus(Focus::waveform);
+  assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::layer,InspectorPage::sound,InspectorPage::details}));
+  nav.focus(Focus::sound);assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::sound,InspectorPage::details}));
+  nav.focus(Focus::instrument);assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::instrument,InspectorPage::details}));
+  nav.focus(Focus::waveform);assert(inspectorPages(nav)==std::vector<InspectorPage>({InspectorPage::details}));
   assert(!nativeSoundRoot(nav)&&!nativeSoundAssetRoot(nav)&&!nativePerformanceRoot(nav));
   assert(nav.project()==context);
  }

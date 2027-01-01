@@ -52,7 +52,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.14";
+static constexpr char studioDisplayVersion[]="2.0-dev.15";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -841,7 +841,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    if(choice==36){if(!safe->showMulti&&!safe->showPerformance&&safe->sampleTools.onClick)safe->sampleTools.onClick();return;}
    if(choice==37){if(safe->diagnostics.onClick)safe->diagnostics.onClick();return;}
    if(choice>=41&&choice<=44){safe->selectHardwareEditor(choice-40);return;}
-   if(choice>=100&&choice<=105){if(safe->showGraphWorkspace&&!safe->showLibrary&&!safe->showSamples&&safe->dependencyWindow)safe->dependencyWindow->handleGraphAction(choice,safe->patchActions);return;}
+   if((choice>=100&&choice<=106)||choice>=200){if(safe->showGraphWorkspace&&!safe->showLibrary&&!safe->showSamples&&safe->dependencyWindow)safe->dependencyWindow->handleGraphAction(choice,safe->patchActions);return;}
    if(choice==30||choice==31){if(!safe->showGraphWorkspace||safe->showLibrary||safe->showSamples)safe->applyHistory(choice==31);return;}
    if(choice==11&&wasMulti){safe->startSongSetupProbe();return;}
    if(choice==12&&wasMulti&&safe->canProbeSongSetup()){

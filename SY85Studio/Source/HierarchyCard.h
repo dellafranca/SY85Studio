@@ -39,10 +39,16 @@ public:
    g.setColour(juce::Colour(0xffffcf83));g.setFont(juce::Font(juce::FontOptions(12.0f,juce::Font::bold)));
    g.drawText("!",badge,juce::Justification::centred,true);
   }
-  if(role.isEmpty()){const int wanted=trackCompact&&text.getHeight()>=65?65:44;if(text.getHeight()>wanted){text.removeFromTop((text.getHeight()-wanted)/2);text.setHeight(wanted);}}
+  if(kind!=sy85::studio::presentation::Tier::arrangement&&role.isEmpty()){const int wanted=trackCompact&&text.getHeight()>=65?65:44;if(text.getHeight()>wanted){text.removeFromTop((text.getHeight()-wanted)/2);text.setHeight(wanted);}}
   const auto headingColour=clickable&&!dormant?juce::Colour(0xfff1f4f5):juce::Colour(0xffb2bec5);
   g.setColour(headingColour);
-  if(role.isNotEmpty()){
+  if(kind==sy85::studio::presentation::Tier::arrangement){
+   auto name=text.removeFromLeft(text.getWidth()*48/100);
+   g.setFont(juce::Font(juce::FontOptions(15.0f,juce::Font::bold)));
+   g.drawFittedText(title,name,juce::Justification::centredLeft,1,.70f);
+   g.setColour(tint);g.setFont(juce::Font(juce::FontOptions(12.0f)));
+   g.drawFittedText(detail,text.reduced(3,0),juce::Justification::centredRight,1,.65f);
+  }else if(role.isNotEmpty()){
    // A labelled sub-card in the combined Sound lane. Preserve its
    // identity even when the asset itself is missing.
    if(text.getHeight()>=48){

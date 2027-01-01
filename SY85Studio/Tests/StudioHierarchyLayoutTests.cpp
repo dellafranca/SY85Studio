@@ -30,7 +30,7 @@ int main(){
   for(int i=0;i<int(laneCount);++i){
    assert(l.lanes[i].empty()==(i<first));
    if(i<first)continue;
-   if(i<int(laneCount)-1)assert(std::abs(l.lanes[i].h-l.lanes[first].h)<=1);
+   if(i>first&&i<int(laneCount)-1)assert(std::abs(l.lanes[i].h-l.lanes[first+1].h)<=1);
    assert(l.lanes[i].h>=55);
    assert(inside(l.lanes[i],l.labels[i])&&inside(l.lanes[i],l.contents[i]));
    assert(!intersects(l.labels[i],l.contents[i]));
@@ -74,7 +74,10 @@ int main(){
   if(multi){
    for(auto t:l.tracks){
     auto route=arrangementConnector(l.arrangement,t,content(Tier::track));
-    assert(l.arrangement.right()<t.x&&inside(lane(Tier::track),l.arrangement));
+    assert(l.arrangement.bottom()<t.y&&inside(lane(Tier::track),l.arrangement));
+    assert(l.arrangement.x==l.instrument.x&&l.arrangement.w==l.instrument.w);
+    assert(l.arrangement.w>=t.w*8&&!intersects(l.arrangement,t));
+    assert(inside(l.labels[size_t(Tier::track)],l.arrangementHeading)&&!intersects(l.arrangementHeading,l.trackHeading));
     checkRoute(route,std::array{l.arrangement});
     checkRoute(route,l.tracks);
     checkRoute(downConnector(t,l.instrument,lane(Tier::track),lane(Tier::instrument),content(Tier::instrument)),l.tracks);
@@ -91,7 +94,8 @@ int main(){
   const int gap=std::clamp(l.canvas.h/27,12,23);
   auto natural=(l.canvas.h-gap*(int(laneCount)-first-1))/(int(laneCount)-first);
   const int minSound=group.w<350?(zones?150:120):(zones?106:72);
-  if(natural>=minSound)assert(std::abs(l.lanes.back().h-l.lanes[first].h)<=1);
+  if(!multi&&natural>=minSound)assert(std::abs(l.lanes.back().h-l.lanes[first].h)<=1);
+  if(multi)assert(l.lanes[first].h>l.lanes[first+1].h);
   assert(l.details.h>=(audition?37:70)&&l.details.w>=240);
   assert(l.audition.empty()!=audition);
   std::array controls{l.selectedHeading,l.selectedTitle,l.context,l.details,l.audition,l.assignHeading,l.search,l.targets,l.assign,l.detach,l.enable,
@@ -118,8 +122,8 @@ int main(){
  HierarchyView v(p);
  assert(shortName(v,p.active)=="SYnergy"&&shortName(v,s)=="Voice Internal 1 I B1 (independent)");
  assert(assetStatus(v,s)=="Missing backup");assert(focusTier(v)==Tier::arrangement);
- assert(v.selectTrack(0)&&focusTier(v)==Tier::instrument&&contextText(v).find("104")!=std::string::npos);
- assert(v.selectLayer(0)&&focusTier(v)==Tier::sound);
+ assert(v.selectTrack(0)&&focusTier(v)==Tier::track&&contextText(v).find("104")!=std::string::npos);
+ assert(v.selectLayer(0)&&focusTier(v)==Tier::layer);
  assert(v.selectedDetailsText(false).find("Asset #"+std::to_string(s))!=std::string::npos);
  assert(v.inspectorText().find("Missing backup (independent)")!=std::string::npos&&v.project()==p);
  // Folding the presentation must not collapse graph identities or hide
@@ -131,7 +135,7 @@ int main(){
  auto snd=*mapped.graph.add("Split sound",Sound{wave});
  Instrument split;split.layers[0]={snd,true};mapped.active=*mapped.graph.add("Split instrument",split);
  HierarchyView m(mapped);
- assert(m.selectLayer(0)&&m.focusedId()==snd&&focusTier(m)==Tier::sound);
+ assert(m.selectLayer(0)&&m.focusedId()==snd&&focusTier(m)==Tier::layer);
  m.focus(Focus::waveform);assert(m.focusedId()==wave&&focusTier(m)==Tier::waveform);
  assert(m.selectZone(0)&&m.focusedId()==sample1&&focusTier(m)==Tier::sample);
  assert(m.selectZone(1)&&m.focusedId()==sample2&&focusTier(m)==Tier::sample);

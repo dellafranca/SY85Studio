@@ -84,8 +84,8 @@ public:
   scope.setText(context.scope,juce::dontSendNotification);
   scope.setColour(juce::Label::textColourId,context.live?StudioLook::ready():context.draft?StudioLook::accent():StudioLook::muted());notice(context.detail);
   const bool layer=context.layer>=0,valid=sy85::pf::layout(context.raw);
-  enable.setVisible(layer);enable.setButtonText(context.enabled?"Layer ON - disable":"Layer OFF - enable");enable.setEnabled(context.canSwitch);
-  makeDraft.setVisible(!context.draft);makeDraft.setEnabled(context.canDraft);save.setVisible(context.draft);save.setEnabled(context.canSave);
+  enable.setVisible(layer&&valid);enable.setButtonText(context.enabled?"Layer ON - disable":"Layer OFF - enable");enable.setEnabled(context.canSwitch);
+  makeDraft.setVisible(!context.draft&&context.canDraft);makeDraft.setEnabled(context.canDraft);save.setVisible(context.draft);save.setEnabled(context.canSave);
   undo.setVisible(context.live||context.draft);redo.setVisible(context.live||context.draft);undo.setEnabled(context.canUndo);redo.setEnabled(context.canRedo);
   for(size_t j=0;j<sliders.size();++j){
    const bool visible=valid&&(!layer||j<(context.ranges?std::size(performanceRangeControls):std::size(performanceLayerControls)));
