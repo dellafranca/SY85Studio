@@ -39,3 +39,50 @@ patch staging, backup/restoration of edit buffers, continuous control and
 undo/redo will follow only once both hardware mode transitions are verified.
 Existing mixer undo/redo history is cleared when disarming for confirmation.
 External and unresolved memory references remain unavailable.
+
+## Studio 2.0-dev.21 — temporary live editing
+
+Both physical mode round trips were confirmed on the owner's SY85 with
+dev.20. In dev.21 the graph's Sound, Instrument and Performance Layer
+inspectors offer **Edit live on SY85** for resolved, internally addressed
+patches under the current live Song. The application graph and browser
+stay in place. A contextual editor overlay owns the temporary session.
+
+- Stop the sequencer, release any notes, and preserve important unsaved
+  hardware edits before starting. Do not change programs or manipulate
+  the hardware panel during the session; play notes to hear the changes.
+- Before any temporary write, fresh SS/MU reads must exactly match the
+  current Arrangement, and a fresh addressed read must exactly match the
+  selected graph patch. For a Voice referenced by a Performance layer, the
+  Performance's addressed bytes must also match, guarding the layer mapping.
+- Switch physical mode, read and preserve the original edit buffer in
+  `%APPDATA%\SY85Studio\Recovered Patches`. Stage the selected Voice or
+  Performance at edit-buffer address 127/0 only; require exact readback
+  before opening editable controls.
+- Live Sound parameter groups, or Performance common/layer mix and key/
+  velocity ranges, reuse the existing proven parameter codecs. A slider
+  gesture is one undo step; Ctrl+Z/Ctrl+Y and visible buttons use the session's
+  own bounded history. Layer enable/assignment, waveform replacement and
+  unsupported addresses are not changed in this first session implementation.
+- **Return to Song** (release keys first) settles pending edits and reads
+  back the entire temporary buffer. If identical, an edited copy (when
+  changed) is saved as an edit-buffer SYX in the recovery folder. Restore
+  the original edit buffer, verify it, press/release SONG, and compare
+  SS/MU exactly. Only matching readback resumes the live Song mixer.
+- The edited SYX is a local copy, not an assigned graph asset or bank
+  store. In Song mode the original stored patch still sounds; assigning
+  edited copies and explicitly committing them to hardware is a later
+  workflow. No bank write or Song mixer write is made here.
+- On a timeout, changed route, external selection/edit, failed backup or
+  mismatch, stop further writes, leave the live mixer offline and report
+  any recovery paths. Never blindly write a backup into a changed buffer.
+  If Studio is closed before normal return, the original recovery file
+  remains; return to the original mode/Song manually and verify before
+  resuming. The hardware mode is not itself encoded in addressed dumps;
+  the confirmed physical transitions in dev.20 support this test build.
+
+Portable simulations cover direct and nested patch binding, successful
+Voice/Performance sessions, gesture history, exact candidate/restore checks,
+changed stored address data, backup failures and changed mixer verification.
+The actual temporary bulk staging and live edit controls require Windows/
+hardware acceptance.

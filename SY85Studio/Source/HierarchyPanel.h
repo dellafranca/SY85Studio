@@ -7,6 +7,7 @@
 #include "WaveformBrowser.h"
 #include "StudioCore/GraphInspectorNavigation.h"
 #include "StudioCore/GraphStoredPatch.h"
+#include "StudioCore/GraphEditSession.h"
 #include "StudioCore/HierarchyView.h"
 #include "StudioCore/WorkspaceNavigation.h"
 #include "StudioCore/GraphDraft.h"
@@ -49,7 +50,7 @@ class HierarchyPanel final : public juce::Component {
  std::function<void(bool)> modeProbeAction;
  bool canModeProbe(bool instrument)const{
   return !draft&&!fileBusy&&!auditionBusy&&modeProbeAvailable&&modeProbeAvailable()&&
-    sy85::studio::selectedStoredPatch(view,instrument).has_value();
+    sy85::studio::graphEditTarget(view,instrument).has_value();
  }
  bool canAuditionNow()const{return bool(onAudition)&&(!auditionAvailable||auditionAvailable());}
  SoundInspector soundInspector;
@@ -367,7 +368,7 @@ class HierarchyPanel final : public juce::Component {
   c.writable=raw&&!busy&&(ready||(draft&&!shared));
   c.canSwitch=c.writable&&performanceLayer>=0&&b.layer&&(b.layer->sound||b.layer->enabled);
   c.canDraft=raw&&!draft&&!busy;c.canSave=draft&&!busy;
-  c.canModeProbe=raw&&performanceLayer<0&&canModeProbe(true);
+  c.canModeProbe=raw&&canModeProbe(true);
   c.canBackup=!raw&&canResolve(b.instrument);
   c.canUndo=!busy&&(draft?draft->canUndo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(false));
   c.canRedo=!busy&&(draft?draft->canRedo():c.live&&onPerformanceHistoryAvailable&&onPerformanceHistoryAvailable(true));
@@ -690,6 +691,10 @@ public:
   if(instrument?!performanceInspector.isShowing():!soundInspector.isShowing())return {};
   return sy85::studio::selectedStoredPatch(view,instrument);
  }
+ std::optional<sy85::studio::GraphEditTarget> editSessionTarget(bool instrument)const{
+  if(!storedPatchTarget(instrument))return {};return sy85::studio::graphEditTarget(view,instrument);
+ }
+ std::pair<int,bool> editSessionLayer()const{return {performanceLayer,showPerformanceRanges};}
  uint64_t storedReadVisit()const{return storedReadSelectionVisit;}
  std::optional<sy85::studio::dep::Slot> missingStoredPatchTarget(bool instrument)const{
   if(auto slot=storedPatchTarget(instrument)){

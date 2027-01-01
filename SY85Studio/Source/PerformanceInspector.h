@@ -18,7 +18,7 @@ public:
 private:
  Context context;
  juce::Label title,scope,detail;
- HierarchyAction back{"Details"},enable{"Layer on"},makeDraft{"Edit local draft"},modeProbe{"Test live edit session"},readStored{"Read from SY85"},backup{"Attach patch backup..."},save{"Save draft"},undo{"Undo"},redo{"Redo"};
+ HierarchyAction back{"Details"},enable{"Layer on"},makeDraft{"Edit local draft"},modeProbe{"Edit live on SY85"},readStored{"Read from SY85"},backup{"Attach patch backup..."},save{"Save draft"},undo{"Undo"},redo{"Redo"};
  std::array<juce::Label,7> labels;
  std::array<sy85::ui::FineSlider,7> sliders;
  std::array<Key,7> keys{};

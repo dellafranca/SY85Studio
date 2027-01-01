@@ -1,0 +1,238 @@
+#pragma once
+#include "GraphStoredPatch.h"
+#include "../VoiceReadback.h"
+#include "../SongSetupProbe.h"
+#include <deque>
+
+namespace sy85::studio {
+struct GraphEditTarget{
+ dep::Slot slot;
+ Bytes stored,parent;
+ bool operator==(const GraphEditTarget&)const=default;
+};
+// Bind to the selected object's actual addressed bytes. A nested Voice also
+// requires a fresh matching read of its parent Performance's layer mapping.
+inline std::optional<GraphEditTarget> graphEditTarget(const HierarchyView& view,bool instrument){
+ auto slot=selectedStoredPatch(view,instrument);if(!slot||!nativeMultiRoot(view))return {};
+ const auto b=view.branch();const auto& g=view.project().graph;
+ const auto* raw=instrument?performanceMixSource(g,b.instrument):soundParameterSource(g,b.sound);
+ if(!raw||!dep::matchesStoredReply(*raw,*slot))return {};
+ GraphEditTarget result{*slot,*raw,{}};
+ if(!instrument){
+  if(auto pf=selectedStoredPatch(view,true)){
+   auto* parent=performanceMixSource(g,b.instrument);
+   if(!parent||!dep::matchesStoredReply(*parent,*pf))return {};
+   result.parent=*parent;
+  }
+ }
+ return result;
+}
+class GraphEditSession {
+public:
+ enum class Phase {idle,preSetup,preSetupReply,preMixer,preMixerReply,parentRead,parentReply,targetRead,targetReply,
+  modePress,modeRelease,capture,captureReply,exitPress,exitRelease,stage,stageRead,stageReply,live,
+  closeRead,closeReply,restore,restoreRead,restoreReply,songPress,songRelease,postSetup,postSetupReply,postMixer,postMixerReply,done,failed};
+private:
+ Phase phase_=Phase::idle,afterExit=Phase::idle;
+ GraphEditTarget target_{{dep::Kind::voice,0,0},{},{}};
+ Bytes mixer_,candidate_,original_,desired_,shadow_,gesture_;
+ std::vector<Bytes> history_;size_t cursor_=0;
+ std::deque<std::pair<Bytes,uint64_t>> echoes_;
+ uint64_t due=0,deadline=0;
+ bool closing_=false,switched_=false,written_=false,restored_=false,dragging_=false;
+ int held_=0;
+ const char* reason_="";
+ void next(Phase p,uint64_t now,uint64_t delay=0){phase_=p;due=now+delay;deadline=due+3000;}
+ void exitThen(Phase p,uint64_t now){afterExit=p;next(Phase::exitPress,now,200);}
+ void record(const Bytes& before){
+  if(before==desired_)return;
+  history_.resize(cursor_+1);history_.push_back(desired_);
+  if(history_.size()>65)history_.erase(history_.begin());
+  cursor_=history_.size()-1;
+ }
+ Bytes bufferRequest()const{return performance()?pf::request():requestVoice();}
+ bool validBuffer(std::span<const uint8_t> b,uint64_t now)const{
+  return performance()?pf::capture(b)&&pf::layout(b):matchesVoiceReadback(b,deadline,now);
+ }
+ static bool equal(std::span<const uint8_t> a,std::span<const uint8_t> b){return std::ranges::equal(a,b);}
+ bool setDesired(std::optional<Bytes> b){
+  if(!editing()||!b)return false;auto old=desired_;desired_=std::move(*b);if(!dragging_)record(old);return true;
+ }
+ // Determine a single safe delta; reject any unrepresented changes first.
+ std::optional<std::pair<Bytes,Bytes>> delta()const{
+  if(performance()){
+   if(!pf::liveDifference(shadow_,desired_))return {};
+   for(size_t i=0;i<pf::liveFields.size();++i){
+    const auto f=pf::liveFields[i];auto v=pf::wireValue(desired_,f);if(v==pf::wireValue(shadow_,f))continue;
+    auto next=shadow_;pf::putWire(next,f,v);pf::checksum(next);
+    if(pf::layout(next))return std::pair{pf::livePacket(i,v),std::move(next)};
+   }
+  }else{
+   auto check=shadow_;
+   for(size_t i=0;i<std::size(parameters);++i)if(soundParameterAllowed(int(i))){
+    auto& p=parameters[i];int v=desired_[p.offset];if(v==check[p.offset])continue;
+    if(v<p.minimum||v>p.maximum||check[p.offset]<p.minimum||check[p.offset]>p.maximum)return {};
+    updateParameter(check,p,v);
+   }
+   if(check!=desired_)return {};
+   for(size_t i=0;i<std::size(parameters);++i)if(soundParameterAllowed(int(i))){
+    auto& p=parameters[i];int value=desired_[p.offset];if(value==shadow_[p.offset])continue;
+    auto b=soundParameterEdit(shadow_,int(i),value);
+    if(b)return std::pair{parameterChange(p,value),std::move(*b)};
+   }
+  }
+  return {};
+ }
+ template<class Send>bool transmit(const Bytes& frame,uint64_t now,Send send){
+  if(frame.empty()||!send(frame)){fail("MIDI command rejected; no further writes");return false;}
+  if(frame.size()==11){echoes_.emplace_back(frame,now+1600);while(echoes_.size()>32)echoes_.pop_front();}
+  return true;
+ }
+public:
+ bool active()const{return phase_!=Phase::idle&&phase_!=Phase::done&&phase_!=Phase::failed;}
+ bool editing()const{return phase_==Phase::live&&!closing_;}
+ bool performance()const{return target_.slot.kind==dep::Kind::performance;}
+ bool verified()const{return phase_==Phase::done;}
+ bool written()const{return written_;}
+ bool restored()const{return restored_;}
+ bool switched()const{return switched_;}
+ bool closing()const{return closing_;}
+ int held()const{return held_;}
+ Phase phase()const{return phase_;}
+ const char* reason()const{return reason_;}
+ const Bytes& desired()const{return desired_;}
+ const Bytes& original()const{return original_;}
+ const GraphEditTarget& target()const{return target_;}
+ bool begin(GraphEditTarget target,std::span<const uint8_t> mixer,uint64_t now){
+  if(active()||!multi::valid(mixer)||mixer[2]!=0||!dep::matchesStoredReply(target.stored,target.slot))return false;
+  if(!target.parent.empty()){
+   auto p=dep::address(target.parent);
+   if(!p||p->kind!=dep::Kind::performance||target.slot.kind!=dep::Kind::voice||!dep::matchesStoredReply(target.parent,*p))return false;
+  }
+  target_=std::move(target);mixer_.assign(mixer.begin(),mixer.end());
+  candidate_=performance()?pf::editBuffer(target_.stored):editVoice(target_.stored,target_.stored[211]);
+  original_.clear();desired_.clear();shadow_.clear();gesture_.clear();history_.clear();echoes_.clear();cursor_=0;
+  closing_=switched_=written_=restored_=dragging_=false;held_=0;reason_="";next(Phase::preSetup,now);return true;
+ }
+ void fail(const char* reason){if(active()){phase_=Phase::failed;reason_=reason;}}
+ bool beginGesture(std::span<const uint8_t> expected){
+  if(!editing()||dragging_||!equal(expected,desired_))return false;gesture_=desired_;dragging_=true;return true;
+ }
+ void endGesture(){if(dragging_){dragging_=false;record(gesture_);gesture_.clear();}}
+ bool voice(int index,int value){return !performance()&&editing()&&setDesired(soundParameterEdit(desired_,index,value));}
+ bool perf(PerformanceParameter key,int value){
+  if(!performance()||!editing()||performanceSwitch(key))return false;
+  auto b=performanceMixEdit(desired_,key,value);
+  return b&&pf::liveDifference(desired_,*b)&&setDesired(std::move(b));
+ }
+ bool canHistory(bool redo)const{return editing()&&!dragging_&&(redo?cursor_+1<history_.size():cursor_>0);}
+ bool history(bool redo){if(!canHistory(redo))return false;if(redo)++cursor_;else --cursor_;desired_=history_[cursor_];return true;}
+ bool close(uint64_t now){if(!editing())return false;endGesture();closing_=true;deadline=now+5000;return true;}
+ bool echo(std::span<const uint8_t> b,uint64_t now)const{
+  return std::any_of(echoes_.begin(),echoes_.end(),[&](const auto& e){return now<=e.second&&equal(b,e.first);});
+ }
+ template<class Send,class Backup,class Keep>void tick(uint64_t now,bool current,bool drained,Send send,Backup backup,Keep keep){
+  if(!active())return;
+  if(!current){fail("MIDI connection or local Song changed");return;}
+  if((phase_!=Phase::live||closing_)&&now>deadline){fail("Session read or MIDI queue timed out");return;}
+  if(now<due||!drained)return;
+  auto step=[&](const Bytes& frame,Phase p,uint64_t delay=0){
+   if(!transmit(frame,now,send))return false;next(p,now,delay);return true;
+  };
+  switch(phase_){
+   case Phase::preSetup:step(songsetup::request(),Phase::preSetupReply);break;
+   case Phase::preMixer:step(multi::request(mixer_[31]),Phase::preMixerReply);break;
+   case Phase::parentRead:step(dep::storedRequest(*dep::address(target_.parent)),Phase::parentReply);break;
+   case Phase::targetRead:step(dep::storedRequest(target_.slot),Phase::targetReply);break;
+   case Phase::modePress:if(step(remotePatchMode(performance(),true),Phase::modeRelease,100)){held_=performance()?11:12;switched_=true;}break;
+   case Phase::modeRelease:if(step(remotePatchMode(performance(),false),Phase::capture,500))held_=0;break;
+   case Phase::capture:step(bufferRequest(),Phase::captureReply);break;
+   case Phase::exitPress:if(step(remoteExit(true),Phase::exitRelease,100))held_=25;break;
+   case Phase::exitRelease:if(step(remoteExit(false),afterExit,250))held_=0;break;
+   case Phase::stage:
+    if(!backup(original_)){fail("Original edit-buffer recovery file could not be saved");break;}
+    if(original_==candidate_){desired_=shadow_=candidate_;history_={candidate_};next(Phase::live,now);break;}
+    if(step(candidate_,Phase::stageRead,650))written_=true;break;
+   case Phase::stageRead:step(bufferRequest(),Phase::stageReply);break;
+   case Phase::live:
+    if(shadow_!=desired_){
+     auto d=delta();if(!d){fail("Edit cannot be represented by verified live parameter commands");break;}
+     if(transmit(d->first,now,send)){shadow_=std::move(d->second);written_=true;due=now+25;}
+    }else if(closing_)next(Phase::closeRead,now,650);
+    break;
+   case Phase::closeRead:step(bufferRequest(),Phase::closeReply);break;
+   case Phase::restore:
+    if(desired_!=candidate_&&!keep(desired_)){fail("Edited copy could not be saved; original recovery file retained");break;}
+    if(original_==desired_){restored_=true;exitThen(Phase::songPress,now);break;}
+    step(original_,Phase::restoreRead,650);break;
+   case Phase::restoreRead:step(bufferRequest(),Phase::restoreReply);break;
+   case Phase::songPress:if(step(remoteSong(true),Phase::songRelease,100))held_=13;break;
+   case Phase::songRelease:if(step(remoteSong(false),Phase::postSetup,500))held_=0;break;
+   case Phase::postSetup:step(songsetup::request(),Phase::postSetupReply);break;
+   case Phase::postMixer:step(multi::request(mixer_[31]),Phase::postMixerReply);break;
+   default:break;
+  }
+ }
+ bool receive(std::span<const uint8_t> raw,uint64_t now){
+  if(!active()||raw.size()<16||(phase_!=Phase::live&&now>deadline))return false;
+  const auto kind=[&](char a,char b){return raw[14]==a&&raw[15]==b;};
+  if((phase_==Phase::preSetupReply||phase_==Phase::postSetupReply)&&kind('S','S')){
+   auto song=songsetup::selected(raw);
+   if(!song||*song!=mixer_[31])fail("Selected Song does not match the Arrangement");
+   else next(phase_==Phase::preSetupReply?Phase::preMixer:Phase::postMixer,now,200);
+   return true;
+  }
+  if((phase_==Phase::preMixerReply||phase_==Phase::postMixerReply)&&kind('M','U')){
+   if(!multi::matches(raw,mixer_[31],deadline,now)||!equal(raw,mixer_))fail("Song mixer changed; no mixer restoration write attempted");
+   else if(phase_==Phase::preMixerReply)next(target_.parent.empty()?Phase::targetRead:Phase::parentRead,now,200);
+   else{phase_=Phase::done;reason_="Original edit buffer, Song number and mixer verified";}
+   return true;
+  }
+  if(phase_==Phase::parentReply&&kind('P','F')){
+   if(!equal(raw,target_.parent))fail("Stored Performance layer mapping changed; refresh its backup before editing");
+   else next(Phase::targetRead,now,200);
+   return true;
+  }
+  if(phase_==Phase::targetReply&&kind(performance()?'P':'V',performance()?'F':'C')){
+   if(!equal(raw,target_.stored))fail("Stored patch differs from graph; refresh its backup before editing");
+   else next(Phase::modePress,now,200);
+   return true;
+  }
+  if(!kind(performance()?'P':'V',performance()?'F':'C'))return false;
+  if(phase_==Phase::captureReply){
+   if(!validBuffer(raw,now))fail("Original edit-buffer readback unavailable");
+   else{original_.assign(raw.begin(),raw.end());exitThen(Phase::stage,now);}
+   return true;
+  }
+  if(phase_==Phase::stageReply){
+   if(!validBuffer(raw,now)||!equal(raw,candidate_))fail("Selected patch readback mismatch; recovery file retained");
+   else{desired_=shadow_=candidate_;history_={candidate_};exitThen(Phase::live,now);}
+   return true;
+  }
+  if(phase_==Phase::closeReply){
+   if(!validBuffer(raw,now)||!equal(raw,desired_))fail("Live edit readback mismatch; recovery file retained, no blind restore");
+   else exitThen(Phase::restore,now);
+   return true;
+  }
+  if(phase_==Phase::restoreReply){
+   if(!validBuffer(raw,now)||!equal(raw,original_))fail("Original edit buffer could not be verified; recovery file retained");
+   else{restored_=true;exitThen(Phase::songPress,now);}
+   return true;
+  }
+  // A different unsolicited edit buffer might indicate a hardware program
+  // selection. Do not silently adopt it or overwrite it.
+  if(switched_&&raw.size()>31&&raw[30]==127&&phase_!=Phase::songPress&&phase_!=Phase::songRelease&&
+      phase_!=Phase::postSetup&&phase_!=Phase::postSetupReply&&phase_!=Phase::postMixer&&phase_!=Phase::postMixerReply){
+   const Bytes* expected=nullptr;
+   if(phase_==Phase::live||phase_==Phase::closeRead||phase_==Phase::restore)expected=&shadow_;
+   else if(phase_==Phase::stage)expected=&original_;
+   else if(phase_==Phase::stageRead)expected=&candidate_;
+   else if(phase_==Phase::restoreRead)expected=&original_;
+   else if(phase_==Phase::exitPress||phase_==Phase::exitRelease)
+    expected=afterExit==Phase::stage||afterExit==Phase::songPress?&original_:afterExit==Phase::live?&candidate_:&desired_;
+   if(expected&&!equal(raw,*expected)){fail("Unexpected edit buffer; no further writes");return true;}
+  }
+  return false;
+ }
+};
+}

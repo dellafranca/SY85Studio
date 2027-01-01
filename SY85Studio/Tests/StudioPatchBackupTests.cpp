@@ -5,6 +5,7 @@
 #include "StudioCore/GraphInspectorNavigation.h"
 #include "StudioCore/GraphStoredPatch.h"
 #include "StudioCore/GraphModeProbe.h"
+#include "StudioCore/GraphEditSession.h"
 #include "StudioCore/PerformanceParameters.h"
 #include "StudioCore/TrackParameters.h"
 #include "BridgeSafety.h"
@@ -120,6 +121,69 @@ int main(int argc,char** argv){
   probe.tick(100,false,true,[](const Bytes&){assert(false);return true;});
   assert(probe.phase()==P::failed&&!probe.switched());
  }
+ // Temporary graph session: freshly address-check graph data, backup exact
+ // prior buffer before writing, send only live allowlisted deltas, verify
+ // edited data before restore, then verify original buffer/Song/mixer.
+ {
+  using P=GraphEditSession::Phase;using F=sy85::pf::Field;
+  auto ss=frame("SS",68,0,0);ss[37]=mu[31];m::checksum(ss);
+  auto changed=mu;m::put(changed,0,2,101);m::checksum(changed);
+  for(bool perf:{false,true})for(int failure=0;failure<7;++failure){
+   GraphEditSession session;
+   auto stored=perf?pfStored:voice;
+   auto original=perf?pfLive:live;
+   auto candidate=perf?pf::editBuffer(stored):sy85::editVoice(stored,stored[211]);
+   // Force a distinct, valid original for both modes.
+   if(perf)original=pf::changeCommon(original,0,72);
+   const auto slot=*dep::address(stored);
+   assert(session.begin({slot,stored,perf?Bytes{}:pfStored},mu,100));
+   int writes=0,backups=0,kept=0;bool exercised=false;
+   Bytes physical=original;
+   auto send=[&](const Bytes& b){
+    assert(sy85::allowedBridgeTx(b));
+    if(b.size()==239||b.size()==pf::wireSize){assert(b[30]==127&&b[31]==0&&backups==1);physical=b;++writes;}
+    else if(b.size()==11&&b[4]==2){
+     bool found=false;for(auto& p:sy85::parameters)if(p.number==128*b[6]+b[7]){sy85::updateParameter(physical,p,b[9]);found=true;break;}assert(found);++writes;
+    }else if(b.size()==11&&b[4]==1){auto f=pf::parseLive(b);assert(f);pf::putWire(physical,pf::liveFields[f->field],f->value);pf::checksum(physical);++writes;}
+    return true;
+   };
+   auto backup=[&](const Bytes& b){assert(b==original);++backups;return failure!=2;};
+   auto keep=[&](const Bytes& b){assert(b==physical&&b==session.desired());++kept;return failure!=5;};
+   for(uint64_t now=100;now<45000&&session.active();now+=100){
+    session.tick(now,true,true,send,backup,keep);
+    switch(session.phase()){
+     case P::preSetupReply:assert(session.receive(ss,now));break;
+     case P::preMixerReply:assert(session.receive(mu,now));break;
+     case P::parentReply:{auto bad=pf::changeCommon(pfStored,0,62);assert(session.receive(failure==1?bad:pfStored,now));break;}
+     case P::targetReply:{auto bad=stored;name(bad,"Mismatch");assert(session.receive(failure==1?bad:stored,now));break;}
+     case P::captureReply:assert(session.receive(original,now));break;
+     case P::stageReply:assert(physical==candidate);assert(session.receive(failure==3?original:physical,now));break;
+     case P::live:
+      if(!exercised&&session.editing()){
+       exercised=true;assert(session.desired()==candidate&&session.beginGesture(candidate));
+       if(perf){assert(session.perf({-1,0},64)&&session.perf({-1,0},57));}
+       else{assert(session.voice(soundParameterIndex(139),65)&&session.voice(soundParameterIndex(139),73));}
+       session.endGesture();assert(session.canHistory(false)&&session.history(false)&&session.desired()==candidate);
+       assert(session.history(true)&&session.desired()!=candidate);
+       assert(session.close(now)&&!session.editing());
+      }
+      break;
+     case P::closeReply:assert(physical==session.desired());assert(session.receive(failure==4?original:physical,now));break;
+     case P::restoreReply:assert(physical==original);assert(session.receive(physical,now));break;
+     case P::postSetupReply:assert(session.receive(ss,now));break;
+     case P::postMixerReply:assert(session.receive(failure==6?changed:mu,now));break;
+     default:break;
+    }
+   }
+   assert(!session.active()&&session.verified()==(failure==0));
+   if(failure==0){assert(physical==original&&backups==1&&kept==1&&writes>=3&&session.restored());}
+   if(failure==1)assert(!session.switched()&&!writes&&!backups);
+   if(failure==2)assert(!writes&&backups==1);
+   if(failure==3||failure==4)assert(!kept&&!session.restored());
+   if(failure==5)assert(kept==1&&!session.restored());
+   if(failure==6)assert(session.restored());
+  }
+ }
  const dep::Slot voiceSlot{dep::Kind::voice,0,0},pfSlot{dep::Kind::performance,0,0};
  assert(dep::matchesStoredReply(voice,voiceSlot)&&dep::matchesStoredReply(pfStored,pfSlot));
  assert(!dep::matchesStoredReply(live,voiceSlot)&&!dep::addressedPatchFrame(live));
@@ -173,7 +237,7 @@ int main(int argc,char** argv){
    assert(unresolved.focusedId()==missing&&!soundParameterSource(unresolved.project().graph,missing));
    assert(!nativeSoundRoot(unresolved));
    assert(selectedStoredPatch(unresolved,false)==voiceSlot);
-   assert(!selectedStoredPatch(unresolved,true));
+   assert(!selectedStoredPatch(unresolved,true)&&!graphEditTarget(unresolved,false));
    assert(unresolved.project()==*prior);
    assert(unresolved.selectTrack(1));
    assert(selectedStoredPatch(unresolved,true)==pfSlot&&!selectedStoredPatch(unresolved,false));
@@ -183,6 +247,7 @@ int main(int argc,char** argv){
    assert(inspectorPages(v).front()==InspectorPage::sound);
    const auto* stored=soundParameterSource(v.project().graph,v.focusedId());
    assert(stored&&*stored==voice&&*stored!=live&&!nativeSoundRoot(v));
+   auto direct=graphEditTarget(v,false);assert(direct&&direct->slot==voiceSlot&&direct->stored==voice&&direct->parent.empty()&&!graphEditTarget(v,true));
    assert(v.project()==*p);
    assert(v.selectTrack(0));
    assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::sound,InspectorPage::details}));
@@ -190,6 +255,10 @@ int main(int argc,char** argv){
    assert(inspectorPages(v)==std::vector<InspectorPage>({InspectorPage::track,InspectorPage::instrument,InspectorPage::details}));
    assert(v.selectLayer(0)&&v.name(v.branch().sound)=="My Voice");
    assert(selectedStoredPatch(v,false)==voiceSlot&&selectedStoredPatch(v,true)==pfSlot);
+   auto nested=graphEditTarget(v,false);auto instrument=graphEditTarget(v,true);
+   assert(nested&&nested->slot==voiceSlot&&nested->stored==voice&&nested->parent==pfStored);
+   assert(instrument&&instrument->slot==pfSlot&&instrument->stored==pfStored&&instrument->parent.empty());
+   assert(v.selectLayer(1)&&!graphEditTarget(v,false));
   }
   if(mode==0){HierarchyView v(*p);assert(v.name(v.branch().sound)=="LiveEdit");
    assert(inspectorPages(v).front()==InspectorPage::sound&&nativeSoundRoot(v));

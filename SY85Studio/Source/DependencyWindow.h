@@ -4,6 +4,7 @@
 #include "StudioCore/ArrangementPlan.h"
 #include "StudioCore/PatchBackup.h"
 #include "HierarchyPanel.h"
+#include "GraphSessionPanel.h"
 #include "StudioCore/GraphToolsPolicy.h"
 
 // Standalone and plug-in share the primary, embedded graph workspace.
@@ -195,11 +196,12 @@ private:
  Panel panel;
  juce::Viewport viewport;
  bool previewBusy=false;
+ GraphSessionPanel session;
 public:
  DependencyWorkspace(){
   viewport.setViewedComponent(&panel,false);
   viewport.setScrollBarsShown(true,false);
-  addAndMakeVisible(viewport);
+  addAndMakeVisible(viewport);addChildComponent(session);
  }
  ~DependencyWorkspace()override{viewport.setViewedComponent(nullptr,false);}
  void resized()override{
@@ -207,6 +209,8 @@ public:
   const int height=std::max(650,getHeight());
   const int bar=height>getHeight()?viewport.getScrollBarThickness():0;
   panel.setSize(std::max(1,getWidth()-bar),height);
+  auto r=getLocalBounds().reduced(8);const int width=std::min(660,r.getWidth());
+  session.setBounds(r.removeFromRight(width));
  }
  bool setSnapshot(sy85::studio::Project p){return !previewBusy&&panel.setSnapshot(std::move(p));}
  void setRefresh(std::function<void()> action){panel.onRefresh=std::move(action);}
@@ -216,6 +220,10 @@ public:
  void setStoredReadAction(std::function<sy85::studio::StoredReadStatus(sy85::studio::dep::Slot)> status,
   std::function<void(sy85::studio::dep::Slot,bool)> action){panel.hierarchy.setStoredReadAction(std::move(status),std::move(action));}
  std::optional<sy85::studio::dep::Slot> storedPatchTarget(bool instrument)const{return panel.hierarchy.storedPatchTarget(instrument);}
+ std::optional<sy85::studio::GraphEditTarget> editSessionTarget(bool instrument)const{return panel.hierarchy.editSessionTarget(instrument);}
+ std::pair<int,bool> editSessionLayer()const{return panel.hierarchy.editSessionLayer();}
+ GraphSessionPanel& sessionEditor(){return session;}
+ void showSession(bool visible){session.setVisible(visible);if(visible){resized();session.toFront(true);session.grabKeyboardFocus();}}
  uint64_t storedReadVisit()const{return panel.hierarchy.storedReadVisit();}
  std::optional<sy85::studio::dep::Slot> missingStoredPatchTarget(bool instrument)const{return panel.hierarchy.missingStoredPatchTarget(instrument);}
  void setReadAction(std::function<void(juce::Component&,sy85::studio::GraphReadAction)> action){panel.onRead=std::move(action);}
