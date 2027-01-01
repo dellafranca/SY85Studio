@@ -216,6 +216,8 @@ public:
  void setStoredReadAction(std::function<sy85::studio::StoredReadStatus(sy85::studio::dep::Slot)> status,
   std::function<void(sy85::studio::dep::Slot,bool)> action){panel.hierarchy.setStoredReadAction(std::move(status),std::move(action));}
  std::optional<sy85::studio::dep::Slot> storedPatchTarget(bool instrument)const{return panel.hierarchy.storedPatchTarget(instrument);}
+ uint64_t storedReadVisit()const{return panel.hierarchy.storedReadVisit();}
+ std::optional<sy85::studio::dep::Slot> missingStoredPatchTarget(bool instrument)const{return panel.hierarchy.missingStoredPatchTarget(instrument);}
  void setReadAction(std::function<void(juce::Component&,sy85::studio::GraphReadAction)> action){panel.onRead=std::move(action);}
  void updateReadAction(bool canRead,bool canConfirm,int songNumber){
   panel.canRead=!previewBusy&&canRead;panel.canConfirm=!previewBusy&&canConfirm;panel.songNumber=songNumber;panel.refreshReadAction();

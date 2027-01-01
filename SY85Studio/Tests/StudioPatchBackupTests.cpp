@@ -54,6 +54,28 @@ int main(int argc,char** argv){
   static_assert(returnToGraph(advanced)&&nativeTools(advanced)&&graphReadAction(advanced,true,true,true)==A::none);
  }
 
+ // Selecting a missing patch causes at most one read attempt, after a
+ // stable visit and only while the existing read authority is available.
+ {
+  const StoredReadTarget a{{dep::Kind::voice,0,8},false,1,7};
+  const StoredReadTarget b{{dep::Kind::voice,0,9},false,2,7};
+  AutoStoredRead autoRead;
+  autoRead.observe(a,100);assert(autoRead.waiting(100)&&!autoRead.take(299,true));
+  autoRead.observe(b,299);assert(!autoRead.take(300,true)); // rapid selection
+  assert(!autoRead.take(499,false));
+  autoRead.observe(b,650);assert(autoRead.take(650,true)==b);
+  assert(!autoRead.take(700,true)&&!autoRead.waiting(700));
+  autoRead.observe(b,5000);assert(!autoRead.take(5000,true)); // no loop on failure
+  autoRead.observe(std::nullopt,5100);assert(!autoRead.take(5500,true));
+  autoRead.observe(a,5500);autoRead.markAttempt(a,5550); // manual read
+  assert(!autoRead.take(5800,true));
+  auto revisit=a;revisit.visit++;autoRead.observe(revisit,6000);
+  assert(autoRead.take(6200,true)==revisit);
+  auto reconnect=revisit;reconnect.epoch++;autoRead.observe(reconnect,7000);
+  assert(!autoRead.take(17000,true)&&!autoRead.waiting(17000)); // bounded busy wait
+  autoRead.observe(std::nullopt,18000);
+  autoRead.observe(reconnect,19000);assert(autoRead.take(19200,true)==reconnect);
+ }
  assert(argc==2);std::ifstream f(argv[1],std::ios::binary);Bytes voice((std::istreambuf_iterator<char>(f)),{});
  assert(sy85::validSessionVoice(voice));voice[30]=0;voice[31]=0;name(voice,"My Voice");
  auto live=voice;live[30]=127;name(live,"LiveEdit");

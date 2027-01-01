@@ -52,7 +52,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.18";
+static constexpr char studioDisplayVersion[]="2.0-dev.19";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1605,6 +1605,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   juce::MemoryBlock expected;
  };
  std::optional<StoredPatchRead> storedPatchRead;
+ sy85::studio::AutoStoredRead autoStoredRead;
  std::optional<sy85::studio::dep::Slot> storedReadLastSlot;
  uint64_t storedReadAfter=0,storedReadLastEpoch=0;
  std::string storedReadMessage;
@@ -2822,6 +2823,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  void startStoredRead(sy85::studio::dep::Slot slot,bool instrument){
   using namespace sy85::multi::dependencies;
   if(!graphStoredReadStatus(slot).enabled||dependencyWindow->storedPatchTarget(instrument)!=slot)return;
+  autoStoredRead.markAttempt({slot,instrument,dependencyWindow->storedReadVisit(),processor.midiEpoch()},nowMs());
   juce::MemoryBlock expected;processor.getStateInformation(expected);
   if(!graphSnapshotValid||expected!=graphSnapshotBytes){
    storedReadLastSlot=slot;storedReadLastEpoch=processor.midiEpoch();
@@ -2845,6 +2847,30 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(!storedPatchRead)return;
   if(!storedReadCurrent(*storedPatchRead))finishStoredRead("Read cancelled: graph, patch or MIDI connection changed.");
   else if(nowMs()>=storedPatchRead->deadline)finishStoredRead("No matching stored-patch reply. Stop playback, check MIDI, then retry or attach a backup.");
+ }
+ void tickAutoStoredRead(){
+  using namespace sy85::studio;
+  std::optional<StoredReadTarget> target;
+  bool ready=false;
+  if(graphIsVisible()&&dependencyWindow->followingHardware()&&(showMulti||showPerformance)){
+   for(bool instrument:{false,true}){
+    if(auto slot=dependencyWindow->missingStoredPatchTarget(instrument)){
+     auto status=graphStoredReadStatus(*slot);
+     if(status.offered){
+      target=StoredReadTarget{*slot,instrument,dependencyWindow->storedReadVisit(),processor.midiEpoch()};
+      ready=status.enabled;
+      break;
+     }
+    }
+   }
+  }
+  const auto now=nowMs();
+  autoStoredRead.observe(target,now);
+  if(target&&storedPatchRead&&storedPatchRead->slot==target->slot&&
+     storedPatchRead->instrument==target->instrument&&storedPatchRead->epoch==target->epoch){
+   autoStoredRead.markAttempt(*target,now);return;
+  }
+  if(auto request=autoStoredRead.take(now,ready))startStoredRead(request->slot,request->instrument);
  }
  bool consumeStoredPatchReply(std::span<const uint8_t> raw){
   using namespace sy85::multi::dependencies;
@@ -3231,7 +3257,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  void timerCallback() override {
   if(workspaceAudition.active()){tickWorkspaceAudition();return;}
   tickStoredRead();
-  refreshGraphSnapshot();updateGraphRead();
+  refreshGraphSnapshot();updateGraphRead();tickAutoStoredRead();
   finishPanelTrace();
   updateStandaloneTitle();
   #if JUCE_WINDOWS

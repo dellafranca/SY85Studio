@@ -1,9 +1,10 @@
-# Studio 2.0-dev.18 — direct stored-patch read (hardware acceptance)
+# Studio 2.0-dev.19 — automatic stored-patch read
 
 The previous Sound popup identified a referenced patch correctly, but an
-unresolved internal slot required an imported archive. The popup now offers
-**Read from SY85** for supported unresolved internal Voice slots; an
-Instrument inspector can similarly read a referenced internal Performance.
+unresolved internal slot required an imported archive. Selecting the Sound now automatically requests a supported unresolved
+internal Voice; the Instrument inspector similarly requests a referenced
+internal Performance. The **Read from SY85** button remains a manual retry
+when the request cannot run or does not succeed.
 
 ## Wire and safety
 
@@ -33,24 +34,31 @@ local-draft editing are supported, not live nested patch writes.
 An attached archived Performance provides layer reference data for its
 graph; an old archive is not evidence of current hardware assignments.
 
-This development build deliberately requires one explicit button click
-to demonstrate physical SY85 behaviour before automating reads on
-selection. No new hardware write or mode-change path was added.
+The dev.18 manual read was hardware-confirmed for AP Grand and BA Fingr
+in SYnergy on the physical SY85 while the Song mixer remained active.
+Dev.19 uses that same read-only path automatically after 200 ms of stable
+selection, waiting up to 10 seconds for existing MIDI authority. There is
+at most one automatic attempt per inspector visit; navigation invalidates
+requests to a different patch, and cached records are never re-requested.
+No new hardware write or mode-change path was added.
 
 ## Test on standalone Windows
 
 1. Stop Song playback on the SY85. Open SYnergy in the graph, confirm
    the Song and wait until **Live Multi editing** appears and catalogue
    reads settle.
-2. Select Track 1, click Sound (AP Grand), and press **Read from SY85**.
-   The popup should show the actual returned patch name, synthesis
-   parameter groups and a waveform reference if present. The Song,
-   track selection, Browser and graph must remain in place. The
-   selected Sound is still a read-only snapshot.
-3. Close the popup. Select Track 2 and its Sound (BA Fingr); repeat.
-4. If a track uses a Performance, click that Instrument and read it
+2. Choose an unresolved Voice not already retrieved or archived. Click
+   its Sound without pressing **Read from SY85**. The popup should show
+   the returned patch name, synthesis parameters and waveform reference
+   if present. The Song, track, Browser and graph must remain in place.
+   The selected Sound is still a read-only snapshot.
+3. Close the popup and pick a different unresolved Sound; repeat. Reopen
+   a previously retrieved Sound and verify no new request is sent.
+4. If a track uses an unresolved Performance, click that Instrument
    first, then choose a layer and its Sound. Only supported internal
-   references are offered.
+   references are offered. Navigate rapidly between unresolved Sounds
+   and check that the displayed result always belongs to the selected
+   patch.
 5. Play the same Song/notes again and confirm nothing has been selected
    or overwritten on the physical synth. Test a live track volume edit
    and undo/redo; restore the original value.
@@ -62,7 +70,7 @@ selection. No new hardware write or mode-change path was added.
 
 The regression suite checks the exact read allow-list (stored writes
 still rejected), address selection, mismatched and invalid replies,
-unsupported aliases, archive conflict protection and graph identity.
-Native Windows compilation and actual hardware replies remain acceptance
-tests; support in SONG mode is documented as a protocol possibility, not
-yet a hardware-verified result.
+unsupported aliases, archive conflict protection, graph identity,
+selection debounce, busy wait, single attempt, manual-read suppression
+and expiry. Native Windows compilation and the automatic trigger on
+real hardware remain acceptance tests.

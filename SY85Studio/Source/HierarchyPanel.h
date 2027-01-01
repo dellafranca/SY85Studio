@@ -60,6 +60,7 @@ class HierarchyPanel final : public juce::Component {
  int performanceLayer=-2; // closed=-2, common=-1, layer A-D=0..3
  std::optional<sy85::studio::PerformanceEditTicket> performanceTicket;
  bool showSoundInspector=false,soundPopup=false;
+ uint64_t storedReadSelectionVisit=0;
  std::optional<sy85::studio::SoundEditTicket> soundTicket;
  bool auditionBusy=false;
  HierarchyAction assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"}, importLibrary{"Import bank"}, importSyx{"Import SYX"};
@@ -500,6 +501,7 @@ class HierarchyPanel final : public juce::Component {
    mixerTrack>=-1?InspectorPage::track:performanceLayer>=0?(showPerformanceRanges?InspectorPage::ranges:InspectorPage::layer):performanceLayer==-1?InspectorPage::instrument:InspectorPage::details;
  }
  void setInspectorPage(InspectorPage page,bool popup=false){
+  ++storedReadSelectionVisit;
   const auto s=view.selection();
   showSoundInspector=page==InspectorPage::sound;showWaveInspector=page==InspectorPage::waveform;
   soundPopup=showSoundInspector&&popup;
@@ -680,6 +682,15 @@ public:
   if(draft||fileBusy||auditionBusy)return {};
   if(instrument?!performanceInspector.isShowing():!soundInspector.isShowing())return {};
   return sy85::studio::selectedStoredPatch(view,instrument);
+ }
+ uint64_t storedReadVisit()const{return storedReadSelectionVisit;}
+ std::optional<sy85::studio::dep::Slot> missingStoredPatchTarget(bool instrument)const{
+  if(auto slot=storedPatchTarget(instrument)){
+   const auto b=view.branch();
+   if(instrument?!sy85::studio::performanceMixSource(view.project().graph,b.instrument):
+     !sy85::studio::soundParameterSource(view.project().graph,b.sound))return slot;
+  }
+  return {};
  }
  void setAudition(std::function<void(sy85::studio::Bytes)> action,std::function<bool()> available){onAudition=std::move(action);auditionAvailable=std::move(available);refresh();}
  void setAuditionBusy(bool busy){
