@@ -80,7 +80,7 @@ class HierarchyPanel final : public juce::Component {
  bool showSoundInspector=false,soundPopup=false;
  uint64_t storedReadSelectionVisit=0;
  std::optional<sy85::studio::SoundEditTicket> soundTicket;
- bool auditionBusy=false;
+ bool auditionBusy=false,previewBrowsing=false;
  HierarchyAction assign{"Assign"}, detach{"Independent copy"}, enable{"Enable"}, importLibrary{"Import bank"}, importSyx{"Import SYX"};
  juce::TextEditor searchAssets;
  juce::ComboBox targets;
@@ -104,7 +104,7 @@ class HierarchyPanel final : public juce::Component {
   refresh();if(success){resized();changed();}
  }
  void editAction(int action){
-  if(!draft||fileBusy)return;
+  if(!draft||fileBusy||auditionBusy)return;
   const auto p=view.selection();const auto b=view.branch();const auto gen=draft->generation();
   const int choice=targets.getSelectedId()-1;
   const auto target=choice>=0&&size_t(choice)<targetIds.size()?targetIds[size_t(choice)]:Id(0);
@@ -225,7 +225,7 @@ class HierarchyPanel final : public juce::Component {
   const auto branch=view.branch();
   bool track=trackChosen(),layer=layerChosen();
   bool shared=layer&&view.project().graph.usedBy(branch.instrument).size()>1;
-  bool editable=draft&&!fileBusy&&(track||layer)&&!shared;
+  bool editable=draft&&!fileBusy&&!auditionBusy&&(track||layer)&&!shared;
   targets.clear(juce::dontSendNotification);targetIds.clear();
   targets.setTooltip("Select a matching project asset, then Assign. No hardware access.");
   targets.setTextWhenNothingSelected(track?"Choose Instrument":layer?"Choose Sound":"Select a track or layer above");
@@ -256,10 +256,11 @@ class HierarchyPanel final : public juce::Component {
   confirmDiscard=false;discard.setButtonText("Discard draft");
   edit.setVisible(!editing);open.setVisible(!editing);
   for(auto* b:{&save,&discard,&undo,&redo,&importLibrary,&importSyx})b->setVisible(editing);
-  importLibrary.setEnabled(!fileBusy&&librarySnapshot.entryCount()>0);importSyx.setEnabled(!fileBusy);
-  edit.setEnabled(!fileBusy&&view.branch().root!=0);open.setEnabled(!fileBusy);
-  save.setEnabled(!fileBusy);discard.setEnabled(!fileBusy);
-  undo.setEnabled(editing&&!fileBusy&&draft->canUndo());redo.setEnabled(editing&&!fileBusy&&draft->canRedo());
+  const bool ready=!fileBusy&&!auditionBusy;
+  importLibrary.setEnabled(ready&&librarySnapshot.entryCount()>0);importSyx.setEnabled(ready);
+  edit.setEnabled(ready&&view.branch().root!=0);open.setEnabled(ready);
+  save.setEnabled(ready);discard.setEnabled(ready);
+  undo.setEnabled(editing&&ready&&draft->canUndo());redo.setEnabled(editing&&ready&&draft->canRedo());
   for(auto* b:{&assign,&detach,&enable})b->setVisible(editing);
   targets.setVisible(editing);searchAssets.setVisible(editing);assignHeading.setVisible(editing);
   auto branch=view.branch();
@@ -329,7 +330,16 @@ class HierarchyPanel final : public juce::Component {
    }
   }
  }
+ void selectGraphTrack(int i){
+  if(previewBrowsing&&onLeavePreview){onLeavePreview([this,i]{selectGraphTrack(i);});return;}
+  if(!fileBusy&&!auditionBusy&&view.selectTrack(i)){selectDefaultInspector();refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}
+ }
+ void selectGraphLayer(int i){
+  if(previewBrowsing&&onLeavePreview){onLeavePreview([this,i]{selectGraphLayer(i);});return;}
+  if(!fileBusy&&!auditionBusy&&view.selectLayer(i)){selectDefaultInspector();refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}
+ }
  void focus(Focus f){
+  if(previewBrowsing&&onLeavePreview){onLeavePreview([this,f]{focus(f);});return;}
   if(fileBusy||auditionBusy)return;
   view.focus(f);selectDefaultInspector();refresh();
   if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();
@@ -616,7 +626,7 @@ class HierarchyPanel final : public juce::Component {
   zones.clear(juce::dontSendNotification);
   const auto* w=view.zones();const bool hasZones=w&&!w->zones.empty();
   if(w)for(int i=0;i<int(w->zones.size());++i)zones.addItem(juce::String(view.zoneText(i)),i+1);
-  zones.setEnabled(hasZones);zones.setVisible(hasZones);
+  zones.setEnabled(hasZones&&!auditionBusy);zones.setVisible(hasZones);
   zones.setTextWhenNothingSelected("Select sample zone");zones.setTooltip("Sample zone: choose the key range and its source sample");
   if(pick.zone>=0)zones.setSelectedId(pick.zone+1,juce::dontSendNotification);
   auto tier=focusTier(view);
@@ -676,14 +686,18 @@ class HierarchyPanel final : public juce::Component {
  }
 public:
  std::function<void()> onBrowserChanged;
+ std::function<void(std::function<void()>)> onLeavePreview;
  bool setSongSnapshots(const sy85::multi::SongSnapshots& next){if(next==songSnapshots)return false;songSnapshots=next;return true;}
  sy85::studio::BrowserContext browserContext(bool includeChoices=true)const{
   using namespace sy85::studio;
   if(browserKind(view,draft.has_value())==BrowserKind::native)return {};
-  return contextBrowser(view,draft.has_value(),fileBusy||auditionBusy,contextualBanks(),songSnapshots,includeChoices);
+  auto ctx=contextBrowser(view,draft.has_value(),fileBusy||(auditionBusy&&!previewBrowsing),contextualBanks(),songSnapshots,includeChoices);
+  ctx.audition=auditionBusy;
+  if(previewBrowsing)ctx.notice="Choose more sounds to preview. Click the graph to return to Song.";
+  return ctx;
  }
  std::optional<sy85::studio::GraphPreviewCandidate> projectPreviewCandidate()const{
-  if(!draft||fileBusy||auditionBusy)return {};
+  if(!draft||fileBusy||(auditionBusy&&!previewBrowsing))return {};
   return sy85::studio::graphPreviewCandidate(view);
  }
  juce::String previewProjectSelection(){
@@ -693,7 +707,7 @@ public:
  }
  juce::String chooseBrowser(const sy85::studio::BrowserContext& displayed,const sy85::studio::BrowserChoice& choice){
   using namespace sy85::studio;
-  if(fileBusy||auditionBusy)return "Please wait for the current operation.";
+  if(fileBusy||(auditionBusy&&!previewBrowsing))return "Please wait for the current operation.";
   const auto now=browserContext();
   if(now!=displayed||std::find(now.choices.begin(),now.choices.end(),choice)==now.choices.end())return "Selection changed; choose again.";
   if(choice.current)return draft?previewProjectSelection():juce::String("Already selected.");
@@ -711,6 +725,24 @@ public:
   if(automaticPreview&&automaticPreview()&&now.kind!=BrowserKind::arrangements)
    return "Assigned in project. "+previewProjectSelection();
   return "Assigned in project. No stored bank write.";
+ }
+ // A native Song selection is committed only after the Editor verifies
+ // Song number and mixer. Existing project copies are not discarded.
+ int browserSongTarget(const sy85::studio::BrowserContext& ctx,const sy85::studio::BrowserChoice& choice)const{
+  using namespace sy85::studio;
+  if(ctx.kind!=BrowserKind::arrangements||ctx!=browserContext()||
+     std::find(ctx.choices.begin(),ctx.choices.end(),choice)==ctx.choices.end())return -1;
+  if(choice.song>=0)return choice.song;
+  if(auto* n=view.node(choice.asset))return browserSongSlot(*n);
+  return -1;
+ }
+ bool selectVerifiedSong(const sy85::studio::Bytes& raw,Id requested=0){
+  if(!draft||fileBusy||auditionBusy||!sy85::multi::valid(raw))return false;
+  if(requested){
+   auto* node=view.node(requested);
+   if(!node||sy85::studio::browserSongSlot(*node)!=raw[31]||!draft->chooseRoot(requested,draft->generation()))return false;
+  }else if(!draft->chooseCatalogSong(raw,draft->generation()))return false;
+  view=sy85::studio::HierarchyView(draft->project());selectDefaultInspector();finishEdit(true);return true;
  }
  void browserImport(){chooseSyx();}
  void browserSave(){saveDraft();}
@@ -800,8 +832,8 @@ public:
   modeProbeAction=std::move(action);modeProbeAvailable=std::move(available);refresh();
  }
  void setAudition(std::function<void(sy85::studio::Bytes)> action,std::function<bool()> available){onAudition=std::move(action);auditionAvailable=std::move(available);refresh();}
- void setAuditionBusy(bool busy){
-  auditionBusy=busy;audition.setButtonText(busy?"Audition in progress...":"Audition on SY85");
+ void setAuditionBusy(bool busy,bool browsing=false){
+  auditionBusy=busy;previewBrowsing=busy&&browsing;audition.setButtonText(busy?"Audition in progress...":"Audition on SY85");
   refresh();
  }
  explicit HierarchyPanel(sy85::studio::Project project,sy85::studio::HierarchySelection selection={}):view(std::move(project),selection){
@@ -886,11 +918,11 @@ public:
   draftHeading.setText("Draft actions",juce::dontSendNotification);
   for(int i=0;i<int(tracks.size());++i){
    auto& t=tracks[i];t.setWantsKeyboardFocus(true);addAndMakeVisible(t);
-   t.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectTrack(i)){selectDefaultInspector();refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
+   t.onClick=[this,i]{selectGraphTrack(i);};
   }
   for(int i=0;i<int(layers.size());++i){
    auto& l=layers[i];l.setWantsKeyboardFocus(true);addAndMakeVisible(l);
-   l.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectLayer(i)){selectDefaultInspector();refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
+   l.onClick=[this,i]{selectGraphLayer(i);};
   }
   zones.onChange=[this]{if(view.selectZone(zones.getSelectedId()-1)){showSoundInspector=showWaveInspector=soundPopup=false;performanceLayer=-2;mixerTrack=-2;refresh();}};
   addAndMakeVisible(zones);

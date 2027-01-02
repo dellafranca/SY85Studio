@@ -37,7 +37,7 @@ private:
  };
  struct Panel final:juce::Component{
   juce::Label heading;
-  HierarchyAction refreshSnapshot{"Refresh"}, editRoot{"Edit root"}, hardwareRead{"Read from SY85"};
+  HierarchyAction refreshSnapshot{"Refresh"}, editRoot{"Edit root"}, hardwareRead{"Read from SY85"},returnSong{"Return to Song"};
   std::vector<sy85::studio::WorkspaceRoot> roots,menuRoots;
   std::optional<sy85::studio::WorkspaceRoot> pinned, nativeRoot;
   std::function<void()> onRefresh,onEditRoot;
@@ -90,7 +90,7 @@ private:
     if(action==sy85::studio::GraphReadAction::followHardware){pinned.reset();if(onRefresh)onRefresh();show(View::hierarchy);}
     else if(action!=sy85::studio::GraphReadAction::none&&onRead)onRead(hardwareRead,action);
    };
-   addChildComponent(hardwareRead);
+   addChildComponent(hardwareRead);addChildComponent(returnSong);returnSong.setEmphasis(true);
    addChildComponent(refreshSnapshot);addChildComponent(editRoot);
    addAndMakeVisible(heading);addChildComponent(backup);addChildComponent(copy);addChildComponent(hierarchyTab);addChildComponent(treeTab);
    addChildComponent(selection);addChildComponent(tree);addChildComponent(allocationView);addChildComponent(hierarchy);
@@ -136,7 +136,7 @@ private:
        "Only the current native edit-buffer root can be opened for hardware editing. Drafts remain local.");
   }
   void updateReports(const sy85::studio::Project& p,bool draft){
-   heading.setText(draft?"Project draft - Song unchanged":p.active?"Local snapshot":"No snapshot - choose a patch or open a draft",juce::dontSendNotification);
+   heading.setText(draft?"Project draft - edits not applied to hardware":p.active?"Local snapshot":"No snapshot - choose a patch or open a draft",juce::dontSendNotification);
    heading.setColour(juce::Label::textColourId,draft?StudioLook::accent():StudioLook::ink());
    auto state=p.originalV1?sy85::decodeProjectState(*p.originalV1):std::optional<sy85::ProjectState>{};
    auto stats=state?sy85::studio::patchBackupSummary(state->multiBackup):std::optional<sy85::studio::PatchBackupSummary>{};
@@ -180,13 +180,14 @@ private:
    tree.setVisible(mode==View::tree);selection.setVisible(mode==View::tree);
    if(mode==View::tree)heading.setText("Dependency report — Tools to return to graph",juce::dontSendNotification);
    else if(mode==View::allocation)heading.setText("Allocation preview — Tools to return to graph",juce::dontSendNotification);
-   else heading.setText(hierarchy.draftActive()?"Project draft - Song unchanged":hierarchy.project().active?(pinned?"Saved local snapshot":matchesNativeRoot()?"Current snapshot":"Local snapshot"):"No snapshot",juce::dontSendNotification);
+   else heading.setText(hierarchy.draftActive()?"Project draft - edits not applied to hardware":hierarchy.project().active?(pinned?"Saved local snapshot":matchesNativeRoot()?"Current snapshot":"Local snapshot"):"No snapshot",juce::dontSendNotification);
    allocationView.setVisible(mode==View::allocation);hierarchy.setVisible(mode==View::hierarchy);refreshReadAction();resized();if(hierarchy.onBrowserChanged)hierarchy.onBrowserChanged();
   }
   void resized()override{
    auto r=getLocalBounds().reduced(12);
    auto top=r.removeFromTop(30);
-   if(hardwareRead.isVisible())hardwareRead.setBounds(top.removeFromRight(std::min(148,top.getWidth()/3)).reduced(1,1));
+   if(returnSong.isVisible())returnSong.setBounds(top.removeFromRight(std::min(148,top.getWidth()/3)).reduced(1,1));
+   else if(hardwareRead.isVisible())hardwareRead.setBounds(top.removeFromRight(std::min(148,top.getWidth()/3)).reduced(1,1));
    heading.setBounds(top.reduced(2,0));
    hierarchy.setBounds(r);allocationView.setBounds(r);
    selection.setBounds(r.removeFromBottom(92).reduced(0,4));
@@ -195,7 +196,8 @@ private:
  };
  Panel panel;
  juce::Viewport viewport;
- bool previewBusy=false;
+ bool previewBusy=false,previewBrowsing=false;
+ std::function<bool(const juce::Component*)> browserEvent;
  GraphSessionPanel session;
  juce::Viewport sessionViewport;
 public:
@@ -295,11 +297,11 @@ public:
  bool setSongSnapshots(const sy85::multi::SongSnapshots& next){return panel.hierarchy.setSongSnapshots(next);}
  sy85::studio::BrowserContext browserContext(bool includeChoices=true)const{
   auto ctx=panel.hierarchy.browserContext(includeChoices);
-  if(panel.mode!=View::hierarchy||previewBusy){ctx.busy=true;if(panel.mode!=View::hierarchy)ctx.notice="Return to the graph to assign."; }
+  if(panel.mode!=View::hierarchy||(previewBusy&&!previewBrowsing)){ctx.busy=true;if(panel.mode!=View::hierarchy)ctx.notice="Return to the graph to assign."; }
   return ctx;
  }
  juce::String chooseBrowser(const sy85::studio::BrowserContext& ctx,const sy85::studio::BrowserChoice& choice){
-  if(previewBusy||panel.mode!=View::hierarchy)return "Graph unavailable.";
+  if((previewBusy&&!previewBrowsing)||panel.mode!=View::hierarchy)return "Graph unavailable.";
   return panel.hierarchy.chooseBrowser(ctx,choice);
  }
  void browserImport(){if(!previewBusy&&panel.mode==View::hierarchy)panel.hierarchy.browserImport();}
@@ -308,9 +310,18 @@ public:
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
  bool draftActive()const{return panel.hierarchy.draftActive();}
  std::optional<sy85::studio::GraphPreviewCandidate> projectPreviewCandidate()const{
-  if(previewBusy||panel.mode!=View::hierarchy)return {};
+  if((previewBusy&&!previewBrowsing)||panel.mode!=View::hierarchy)return {};
   return panel.hierarchy.projectPreviewCandidate();
  }
+ void setPreviewNavigation(std::function<void(std::function<void()>)> leave,std::function<bool(const juce::Component*)> browser){
+  panel.returnSong.onClick=[leave]{if(leave)leave({});};
+  panel.hierarchy.onLeavePreview=std::move(leave);browserEvent=std::move(browser);
+ }
+ bool canModalEventBeSentToComponent(const juce::Component* c) override{
+  return previewBrowsing&&browserEvent&&browserEvent(c);
+ }
+ int browserSongTarget(const sy85::studio::BrowserContext& ctx,const sy85::studio::BrowserChoice& choice)const{return panel.hierarchy.browserSongTarget(ctx,choice);}
+ bool selectVerifiedSong(const sy85::studio::Bytes& raw,sy85::studio::Id requested){return !previewBusy&&panel.hierarchy.selectVerifiedSong(raw,requested);}
  void setProjectPreview(std::function<juce::String(const sy85::studio::GraphPreviewCandidate&)> cb){panel.hierarchy.onProjectPreview=std::move(cb);}
  bool graphHistory(bool redo){return panel.hierarchy.graphHistory(redo);}
  bool liveSoundGestureContext()const{return panel.hierarchy.liveSoundGestureContext();}
@@ -370,16 +381,17 @@ public:
  void setLibrary(const sy85::library::Collection& library){panel.hierarchy.setLibrary(library);}
  void setModeProbe(std::function<void(bool)> action,std::function<bool()> available){panel.hierarchy.setModeProbe(std::move(action),std::move(available));}
  void setAudition(std::function<void(sy85::studio::Bytes)> action,std::function<bool()> available){panel.hierarchy.setAudition(std::move(action),std::move(available));}
- void auditioning(bool busy,juce::String message){
-  const bool wasBusy=previewBusy;previewBusy=busy;
-  panel.hierarchy.setAuditionBusy(busy);panel.hierarchy.setEnabled(!busy);
+ void auditioning(bool busy,juce::String message,bool browsing=false){
+  const bool wasBusy=previewBusy;previewBusy=busy;previewBrowsing=busy&&browsing;
+  panel.hierarchy.setAuditionBusy(busy,previewBrowsing);panel.hierarchy.setEnabled(!busy||previewBrowsing);
+  panel.returnSong.setVisible(previewBrowsing);panel.resized();
   if(busy){panel.canRead=panel.canConfirm=false;panel.hardwareRead.setVisible(false);panel.resized();}
   panel.refreshSnapshot.setEnabled(!busy&&!hasDraft());
   panel.editRoot.setEnabled(!busy&&!hasDraft()&&panel.matchesNativeRoot()&&bool(panel.onEditRoot));
   panel.heading.setText(message,juce::dontSendNotification);
   panel.heading.setTooltip(message);
   panel.heading.setColour(juce::Label::textColourId,StudioLook::accent());
-  // The main editor and its browser cannot be used during a temporary write.
+  // Keep modal ownership; only the contextual Browser and guarded graph cards may navigate during audition.
   if(busy&&!wasBusy)enterModalState(false,nullptr,false);
   else if(!busy&&wasBusy)exitModalState(0);
  }

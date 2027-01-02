@@ -250,6 +250,51 @@ int main(int argc,char** argv){
    }
    assert(requests==1&&session.switched()!=wrongSlot&&session.dependencyMismatch()==wrongSlot&&!session.written());
   }
+  // Same-mode browsing retains ONE original backup and mode switch.
+  // A stale edit buffer prevents any new write. Return restores the original,
+  // not the preceding preview; a repeated identical Voice needs no write.
+  for(bool perf:{false,true})for(bool mismatch:{false,true}){
+   auto first=GraphPreviewCandidate{perf?pf:candidate,perf?std::vector<Bytes>{voice}:std::vector<Bytes>{}};
+   auto second=first;
+   if(perf){second.buffer[115]=second.buffer[115]==80?81:80;pf::checksum(second.buffer);}
+   else {auto secondWave=sy85::waves::stage(voice,14);second.buffer=sy85::editVoice(secondWave,secondWave[211]);}
+   assert(validGraphPreview(first)&&validGraphPreview(second)&&first.buffer!=second.buffer);
+   GraphEditSession session;assert(session.beginPreview(first,mu,100));
+   Bytes original=perf?pfLive:live,physical=original;
+   int backups=0,writes=0,modePresses=0,songPresses=0,plays=0;
+   auto send=[&](const Bytes& b){
+    assert(sy85::allowedBridgeTx(b));
+    if(b==sy85::remotePatchMode(perf,true))++modePresses;
+    if(b==sy85::remoteSong(true))++songPresses;
+    if(b.size()==239||b.size()==pf::wireSize){assert(b[30]==127&&b[31]==0);physical=b;++writes;}
+    return true;
+   };
+   for(uint64_t now=100;now<30000&&session.active();now+=100){
+    session.tick(now,true,true,send,[&](const Bytes& b){assert(b==original);++backups;return true;},
+     [](const Bytes&){assert(false);return false;});
+    switch(session.phase()){
+     case P::preSetupReply:case P::postSetupReply:assert(session.receive(ss,now));break;
+     case P::preMixerReply:case P::postMixerReply:assert(session.receive(mu,now));break;
+     case P::dependencyReply:assert(session.receive(voice,now));break;
+     case P::captureReply:assert(session.receive(original,now));break;
+     case P::stageReply:assert(session.receive(physical,now));break;
+     case P::repeatReply:assert(session.receive(mismatch?original:physical,now));break;
+     case P::live:if(session.editing()){
+      if(plays==0){
+       assert(session.desired()==first.buffer);++plays;
+       if(!perf){assert(session.repeatPreview(first,now)&&session.editing());}
+       assert(!session.repeatPreview(GraphPreviewCandidate{perf?candidate:pf,perf?std::vector<Bytes>{}:std::vector<Bytes>{voice}},now));
+       assert(session.repeatPreview(second,now));
+      }else{assert(session.desired()==second.buffer);++plays;assert(session.close(now));}
+     }break;
+     case P::closeReply:case P::restoreReply:assert(session.receive(physical,now));break;
+     default:break;
+    }
+   }
+   assert(!session.active()&&backups==1&&modePresses==1);
+   if(mismatch)assert(!session.verified()&&writes==1&&songPresses==0&&plays==1);
+   else assert(session.verified()&&session.restored()&&physical==original&&writes==3&&songPresses==1&&plays==2);
+  }
   for(bool perf:{false,true})for(int failure=0;failure<4;++failure){
    if(!perf&&failure==1)continue;
    GraphPreviewCandidate selected{perf?pf:candidate,perf?std::vector<Bytes>{voice}:std::vector<Bytes>{}};

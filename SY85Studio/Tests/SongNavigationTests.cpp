@@ -45,6 +45,19 @@ int main(){
   assert(n.begin(-1,100));n.tick(100,true,true,send);n.tick(200,true,true,send);n.tick(600,true,true,send);
   assert(n.receive(frame(start),610)&&n.result()==R::selected&&n.destination()==start&&n.moves()==0&&keys==3);
  }
+ // Verified Song shortcut: no extra SONG key; stale current number fails
+ // before navigation. The target still requires exact readback after each step.
+ for(bool stale:{false,true}){
+  Navigation n;std::vector<std::pair<int,bool>> messages;
+  auto send=[&](uint8_t key,bool down){messages.emplace_back(key,down);return true;};
+  assert(n.begin(1,100,0));n.tick(100,true,true,send);
+  assert(n.waiting()&&messages.size()==1&&messages[0].first==0);
+  assert(n.receive(stale?two:one,110));
+  if(stale){assert(n.result()==R::failed);continue;}
+  n.tick(410,true,true,send);n.tick(510,true,true,send);n.tick(910,true,true,send);
+  assert(n.receive(two,920)&&n.result()==R::selected&&n.moves()==1);
+  assert(std::none_of(messages.begin(),messages.end(),[](auto e){return e.first==13;}));
+ }
  Navigation nav;std::vector<std::pair<int,bool>> sent;
  auto send=[&](uint8_t key,bool down){sent.emplace_back(key,down);return true;};
  auto boot=[&]{

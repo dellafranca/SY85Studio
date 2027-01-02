@@ -135,6 +135,9 @@ int main(int argc,char**argv){
   pick.focus=Focus::sound;
   auto waves=contextBrowser(HierarchyView(d.project(),pick),true,false,banks);
   assert(waves.kind==BrowserKind::waves&&waves.choices.size()==244);
+  auto wavePick=pick;wavePick.focus=Focus::waveform;
+  assert(contextBrowser(HierarchyView(d.project(),wavePick),true,false,banks).choices==waves.choices);
+  assert(graphPreviewCandidate(HierarchyView(d.project(),wavePick))==graphPreviewCandidate(HierarchyView(d.project(),pick)));
   auto wave=std::find_if(waves.choices.begin(),waves.choices.end(),[](const auto& row){return !row.current;});
   assert(wave!=waves.choices.end());auto beforeWave=d.project();
   assert(d.chooseBrowser(pick,*wave,nullptr,d.generation()));

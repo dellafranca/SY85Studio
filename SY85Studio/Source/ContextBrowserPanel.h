@@ -72,7 +72,7 @@ public:
   setNotice(juce::String(context.notice));
   import.setVisible(context.kind==Kind::instruments||context.kind==Kind::voices);
   save.setVisible(context.draft);discard.setVisible(context.draft);
-  list.setEnabled(!context.busy);import.setEnabled(!context.busy);save.setEnabled(!context.busy);discard.setEnabled(!context.busy);
+  list.setEnabled(!context.busy);import.setEnabled(!context.busy&&!context.audition);save.setEnabled(!context.busy&&!context.audition);discard.setEnabled(!context.busy&&!context.audition);
   search.setVisible(!context.choices.empty());
   resized();filter(same);
  }

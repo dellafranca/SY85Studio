@@ -23,7 +23,7 @@ struct BrowserContext {
  HierarchySelection selection;
  std::string title,notice;
  std::vector<BrowserChoice> choices;
- bool draft=false,busy=false;
+ bool draft=false,busy=false,audition=false;
  bool operator==(const BrowserContext&)const=default;
 };
 inline BrowserKind browserKind(const HierarchyView& view,bool draft){
@@ -31,8 +31,8 @@ inline BrowserKind browserKind(const HierarchyView& view,bool draft){
  if(f==Focus::root)return draft?(view.tracks()?BrowserKind::arrangements:BrowserKind::instruments):BrowserKind::native;
  if(f==Focus::track||(f==Focus::instrument&&view.tracks()))return BrowserKind::instruments;
  if(f==Focus::layer)return BrowserKind::voices;
- if(f==Focus::sound)return BrowserKind::waves;
- if(f==Focus::waveform||f==Focus::sample)return BrowserKind::samples;
+ if(f==Focus::sound||f==Focus::waveform)return BrowserKind::waves;
+ if(f==Focus::sample)return BrowserKind::samples;
  return draft?BrowserKind::instruments:BrowserKind::native;
 }
 inline bool browserVoice(const sy85::library::Entry& e){return e.kind=="Voice"&&e.editable&&sy85::validSessionVoice(e.raw)&&e.raw[2]<16;}
@@ -78,7 +78,14 @@ inline Bytes browserAssetKey(const Graph& graph,Id id){
    // Only collapse identical opaque references, not arbitrary same-name assets.
    const auto* child=graph.find(l.sound);if(!child)return {};
    browserKeyAppend(voice,child->origin.native);
-   browserKeyAppend(voice,Bytes(child->origin.locator.begin(),child->origin.locator.end()));
+   auto locator=child->origin.locator;
+   if(child->origin.unresolved&&child->origin.profile=="SY85"&&(child->origin.locator.find("Missing backup")!=std::string::npos||!child->origin.native.empty())){
+    const auto marker=locator.rfind(" | Voice ");
+    if(marker!=std::string::npos)locator=locator.substr(marker+3);
+    const auto unresolved=locator.rfind(" | Unresolved layer ");
+    if(unresolved!=std::string::npos)locator=locator.substr(unresolved+3);
+   }
+   browserKeyAppend(voice,Bytes(locator.begin(),locator.end()));
   }else if(l.sound){
    // The stored address matters for a Performance's dependency preflight.
    const auto* child=graph.find(l.sound);browserKeyAppend(voice,child->origin.native);
@@ -100,7 +107,7 @@ inline BrowserContext contextBrowser(const HierarchyView& view,bool draft,bool b
  out.kind=browserKind(view,draft);out.root=view.project().active;out.selection=view.selection();out.draft=draft;out.busy=busy;
  auto b=view.branch();
  const auto& graph=view.project().graph;
- out.notice="Select to assign in project. Select current again to preview; no bank write.";
+ out.notice="Select to assign and preview. Project and imported patches; import a bank for more sounds.";
  switch(out.kind){
  case BrowserKind::native:return out;
  case BrowserKind::arrangements:out.title="Arrangements";out.target=b.root;break;
@@ -146,13 +153,16 @@ inline BrowserContext contextBrowser(const HierarchyView& view,bool draft,bool b
  }
  if(root){
   if(k==Kind::arrangement){
-   for(int slot=0;slot<multi::songs;++slot)if(!representedSongs.contains(slot)&&multi::SongCatalog::nameFrame(songs[slot])&&songs[slot][31]==slot)
-    out.choices.push_back({none,-1,-1,0,browserSongName(songs[slot]),multi::valid(songs[slot])?"SY85 snapshot | Local copy":"SY85 snapshot | Mixer format unsupported",false,slot});
+   for(int slot=0;slot<multi::songs;++slot)if(!representedSongs.contains(slot)){
+    if(multi::SongCatalog::nameFrame(songs[slot])&&songs[slot][31]==slot)
+     out.choices.push_back({none,-1,-1,0,browserSongName(songs[slot]),multi::valid(songs[slot])?"SY85 Song | Read and select":"SY85 snapshot | Mixer format unsupported",false,slot});
+    else out.choices.push_back({none,-1,-1,0,"Song "+std::to_string(slot+1)+" | Not read","SY85 Song | Read and select",false,slot});
+   }
    std::stable_sort(out.choices.begin(),out.choices.end(),[&](const auto& a,const auto& b){
     auto slot=[&](const auto& c){auto* n=graph.find(c.asset);return c.song>=0?c.song:n?browserSongSlot(*n):-1;};
     return slot(a)<slot(b);
    });
-   out.notice="Choose an Arrangement. Song snapshots open as local copies.";
+   out.notice="Choose a Song. Connected hardware follows verified selection; local edits are retained.";
   }else out.notice="Choose a saved project root.";
   return out;
  }
@@ -183,7 +193,7 @@ inline BrowserContext contextBrowser(const HierarchyView& view,bool draft,bool b
   const auto* n=graph.find(c.asset);
   if(n&&n->origin.locator.find("Local waveform edit")!=std::string::npos){auto* raw=soundParameterSource(graph,c.asset);c.detail+=raw?" | Wave P"+waves::number(waves::reference(*raw).number):" | Edited waveform";}
   else if(n&&n->origin.locator.find("Local parameter edit")!=std::string::npos)c.detail+=" | Edited parameters";
-  else c.detail+=" | #"+std::to_string(c.asset);
+  else c.detail+=" | "+std::string(c.current?"Assigned version":"Separate version");
  }
  if(out.choices.empty())out.notice="Import a patch bank to add available choices.";
  return out;

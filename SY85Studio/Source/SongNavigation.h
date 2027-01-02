@@ -19,9 +19,9 @@ public:
  int destination()const{return target;}
  int moves()const{return steps;}
  uint64_t quarantine(uint64_t now)const{return std::max(now+400,deadline?deadline+100:0);}
- bool begin(int song,uint64_t now){
+ bool begin(int song,uint64_t now,int verifiedCurrent=-1){
   if(phase!=Phase::idle||song< -1||song>9)return false;
-  target=song;expected=-1;steps=0;direction=0;due=now;deadline=0;limit=now+45000;held=0;phase=Phase::modePress;return true;
+  target=song;expected=verifiedCurrent;steps=0;direction=0;due=now;deadline=0;limit=now+45000;held=0;phase=verifiedCurrent>=0&&verifiedCurrent<=9?Phase::readDue:Phase::modePress;return true;
  }
  template<class Send> void cancel(bool sameEndpoint,Send send){
   auto key=held;*this=Navigation{};

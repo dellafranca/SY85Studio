@@ -1,22 +1,89 @@
-# 2.0-dev.27 - browse stable local choices and audition native references
+# 2.0-dev.28 - continuous contextual audition and verified Song navigation
 
-Standalone SY85 only. Stop the physical sequencer before auditioning; keep it stopped and do not operate its panel while the short preview transaction runs. The project graph stays unchanged on screen.
+Standalone SY85 hardware trial only. Stop the physical sequencer before using
+the Browser. Do not change device mode or settings on its panel while Studio
+owns the temporary buffer.
 
-Click a track, choose an Instrument; click a layer, choose a Voice; click its Sound, choose a waveform. The Browser makes one local assignment and schedules an automatic preview when enabled. Click the current Browser row again to replay, even with automatic preview off. Normal selection/history/refresh does not replay stale assignments. A busy MIDI transport can delay a request briefly; selection or connection changes cancel it.
+## Interaction
 
-For a confirmed live Song, the preview verifies the actual Song number and mixer, then temporarily switches to Voice or Performance, backs up the original edit buffer, loads and reads back the candidate, plays a short note, then verifies and restores the original buffer and Song. No stored patch or Song bank is written. The Sound/waveform audition uses its modified Voice bytes (including the new waveform), not the original stored Voice. A Layer or Sound is auditioned in isolation. A full Performance requires matching graph ranges and enable states. When exact internal Voice bytes are available, the stored slot is read and compared before the hardware changes modes. An unchanged missing internal Voice reference can instead be read at its exact stored slot and checked for a supported preset waveform. Unmodified factory-reference encodings are preserved exactly, not mapped to internal addresses. The synth itself resolves those references. These auditions are labelled hardware-reference previews because not every sound is captured in the local project. Ambiguous, unsupported and changed references still fail closed; there is no misleading fallback to a different Voice.
+- Choose a track or instrument to browse Performances and single Voices; choose
+  a layer to browse Voices; choose either Sound or Waveform to browse its 244
+  preset waveforms. Click a choice to assign in the project and automatically
+  audition when automatic preview is enabled. Clicking the current row replays.
+- After the first verified audition from a Song, **remain in the hardware
+  Voice or Performance mode**. Subsequent choices of the same mode reuse the
+  one captured original buffer. The latest queued selection wins. Each changed
+  buffer is freshly verified before replacement, and the new buffer is verified
+  before notes play. Identical Voice replay needs no new transfer. Performances
+  still check stored Voice dependencies. Changing Voice/Performance modes needs
+  another verified mode transition/capture, not a guessed buffer write.
+- Click a main graph card, or Return to Song, to stop auditioning and restore the
+  original buffer and Song. The clicked card becomes selected after verification.
+  Save/import/other hardware tools are locked during audition. Return before
+  closing the app or changing routing. A forced exit can leave the temporary
+  buffer in hardware; use the retained recovery file if needed.
+- The native Song list remains available in the draft Arrangement Browser,
+  including unread slots. Connected Song selection waits for the physical number
+  and mixer to be verified before choosing/importing that Arrangement in the
+  draft. Previously saved local versions are retained. Starting from verified
+  Song mode avoids the redundant SONG remote-key press; a fresh SS read must
+  still match before navigation. Failed or stale verification does not advance
+  the graph. A disconnected project can browse only previously captured Songs.
+- The contextual patch list is still populated by project assets and imported
+  or attached banks. Identical content is collapsed, and variant labels avoid
+  exposing graph IDs. Different patch data is not merged by name. The full
+  factory dataset is not bundled yet; the native directory is only metadata.
 
-A preview does **not** deploy a changed graph to Song playback. Graph assignments are still project-local. Permanent project playback/reallocation, DAW project recall, audio return/master bus, TG500 and AU remain separate milestones. The preview header and Browser status identify the temporary operation and outcome; the graph draft no longer claims live Multi editing. Native track previews may wait briefly for transport to settle instead of dropping the click.
+## Safety and limitations
 
-On a mismatch, the existing session fails closed; the recovery file is retained and no blind restore is attempted. A mismatch between the expected and actual stored Voice during Performance preflight occurs before hardware mode changes: the current Song remains verified. Restore the original Song manually if a later transaction fails and follow the recovery diagnostic.
+No stored bank or Song write. Original edit-buffer recovery is saved once
+before candidate writes. Exact readback verification, dependency and connection
+gates remain. If a different Performance's dependency check fails after
+opening the session, restore the previously verified buffer and Song rather
+than writing the unverified candidate. Other readback failures stop without
+blind restoration, retain recovery and report the discrepancy.
 
-The draft Arrangement Browser now keeps every structurally valid Song catalogue reply available. Choosing another Song opens a local copy; it does not change the physical Song or overwrite the draft of the earlier Arrangement. A Song with an unsupported mixer layout is listed but cannot be opened for editing. Identical Voice and Performance choices are collapsed by patch content rather than by name; genuinely different variants remain available. The Browser retains its scroll position on assignments, and the current row refers to the selected copy. The automatic preview no longer waits an extra 150 ms in the software queue, and duplicate reads of the same Performance Voice slot are combined. The verified hardware mode switch, transfer, readback and restoration still take time.
+This is audition, not complete project playback deployment. Local assignments
+and parameter changes are not automatically written into a hardware Song, even
+when the selected Song number matches. The interface explicitly identifies
+project edits as local. Temporary isolated notes are generated by the physical
+SY85. The first preview, mode changes and final restoration still require MIDI
+round trips, so real-world time must be measured on hardware.
+
+## 2.0 release gates (not yet completed)
+
+- Project-owned Arrangement/Performance/Voice assets, complete hardware working
+  set allocation/deployment, reopen from DAW project with full recall, and
+  explicit optional push to hardware.
+- Factory Voice, Performance and Song library with verified data and
+  redistribution permission; complete browsing offline as well as connected.
+- **Full effects editor:** migrate every supported Voice, Performance and Song
+  effect control from the legacy editors, including both effect processors,
+  algorithm selection, per-algorithm parameters and their legal ranges,
+  routing, levels, mix/balance, dry controls and sends. Validate documented
+  parameter mappings with exact round-trip readback, audible hardware checks,
+  project persistence, undo/redo and relevant host automation. Unknown or
+  unverified mappings must not become silent guesses. Track a coverage matrix;
+  do not release 2.0 with missing supported effect parameters.
+- Keyboard splits, velocity zones, automatic preview, intuitive graph context,
+  master stereo audio return/bus mapped to the DAW track and metering.
+- TG500 adapter, macOS Audio Unit (AU) plus VST3 and standalone: distinct device
+  and DAW acceptance. No claim of current compatibility.
 
 ## Hardware acceptance
-- With Song 2 selected and MIDI confirmed, choose track 1, assign a backed-up single Voice, and wait for the automatic preview and verified Song return.
-- Select the layer or Sound, choose a drastically different preset waveform (e.g. P002 HardEp to P012 Harpsi). Listen for the new oscillator during the short automatic preview. The original Song sounds as before after return.
-- Click the current waveform again to replay; undo/redo should update the local graph without emitting stray notes. Replay the current waveform to compare.
-- Try an exact complete Performance and CO Dream with missing native references. The latter should audition the hardware reference if the stored Voice format is supported. A conflicting exact stored Voice must stop before hardware mode changes.
-- Click the Arrangement while editing; all received Songs should remain visible. Select Song 1 then Song 2; local assignments should remain intact. The hardware should stay on its original Song.
-- Browse two different Voices repeatedly; identical rows should not multiply or jump. Modified waveform/parameter variants should remain distinguishable.
-- Check the original Song and mixer, and that no stored program changed. Share MIDI diagnostics/readback report if an audition stops.
+
+1. Start from verified Song 2 and choose track 1. Select a backed-up Voice,
+   then repeatedly choose other Voices. The physical LCD should stay in Voice
+   mode throughout the same browsing session. Clicking quickly should eventually
+   audition the latest choice. Measure first preview vs subsequent previews.
+2. Click Sound or Waveform and choose e.g. P002 HardEp, P012 Harpsi, P016 Organ 1.
+   The sound must change; play a few notes yourself after each automatic preview.
+3. Click Arrangement. Wait for the verified Song return, then choose Song 1,
+   Song 2 and Song 1. The displayed Song and physical LCD must agree; saved
+   local changes must be retained, not represented as deployed.
+4. Select a backed-up Performance and then another Performance. Same-mode
+   browsing should retain Performance mode; dependencies must still verify.
+   Switch to a single Voice and see the verified mode transition; return to Song.
+5. Verify Ctrl-Z/Ctrl-Y after leaving audition, and no stored program change.
+   If an operation fails, share the diagnostic report. The recovery backup
+   should remain available. Reconnect/receive the physical Song before retry.
