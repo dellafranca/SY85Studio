@@ -24,6 +24,7 @@ class HierarchyPanel final : public juce::Component {
  using Layout=sy85::studio::presentation::WorkspaceLayout;
  std::optional<sy85::studio::GraphDraft> draft;
  sy85::library::Collection librarySnapshot;
+ sy85::multi::SongSnapshots songSnapshots;
  mutable std::optional<sy85::studio::Bytes> browserArchive;
  mutable std::vector<sy85::library::Bank> browserBankCache;
  mutable bool browserBanksValid=false;
@@ -675,10 +676,11 @@ class HierarchyPanel final : public juce::Component {
  }
 public:
  std::function<void()> onBrowserChanged;
- sy85::studio::BrowserContext browserContext()const{
+ bool setSongSnapshots(const sy85::multi::SongSnapshots& next){if(next==songSnapshots)return false;songSnapshots=next;return true;}
+ sy85::studio::BrowserContext browserContext(bool includeChoices=true)const{
   using namespace sy85::studio;
   if(browserKind(view,draft.has_value())==BrowserKind::native)return {};
-  return contextBrowser(view,draft.has_value(),fileBusy||auditionBusy,contextualBanks());
+  return contextBrowser(view,draft.has_value(),fileBusy||auditionBusy,contextualBanks(),songSnapshots,includeChoices);
  }
  std::optional<sy85::studio::GraphPreviewCandidate> projectPreviewCandidate()const{
   if(!draft||fileBusy||auditionBusy)return {};
@@ -687,7 +689,7 @@ public:
  juce::String previewProjectSelection(){
   if(!onProjectPreview)return "Hardware preview unavailable.";
   if(auto p=projectPreviewCandidate())return onProjectPreview(*p);
-  return "Preview unavailable: exact patch data or matching Performance Voices required.";
+  return "Preview unavailable: unresolved or changed patch reference. Import or read its Voice data.";
  }
  juce::String chooseBrowser(const sy85::studio::BrowserContext& displayed,const sy85::studio::BrowserChoice& choice){
   using namespace sy85::studio;
@@ -698,11 +700,12 @@ public:
   const auto& banks=contextualBanks();
   if(choice.bank>=0&&size_t(choice.bank)>=banks.size())return "Bank no longer available.";
   const auto* bank=choice.bank<0?nullptr:&banks[size_t(choice.bank)];
+  auto choose=[&](GraphDraft& d){return choice.song>=0&&choice.song<sy85::multi::songs?d.chooseCatalogSong(songSnapshots[choice.song],d.generation()):d.chooseBrowser(view.selection(),choice,bank,d.generation());};
   if(!draft){
    GraphDraft next(view.project());
-   if(!next.chooseBrowser(view.selection(),choice,bank,next.generation()))return juce::String(next.message());
+   if(!choose(next))return juce::String(next.message());
    source=view.project();sourceSelection=view.selection();draft.emplace(std::move(next));
-  }else if(!draft->chooseBrowser(view.selection(),choice,bank,draft->generation()))return juce::String(draft->message());
+  }else if(!choose(*draft))return juce::String(draft->message());
   if(view.project().active!=draft->project().active){view=HierarchyView(draft->project());selectDefaultInspector();} 
   finishEdit(true);
   if(automaticPreview&&automaticPreview()&&now.kind!=BrowserKind::arrangements)

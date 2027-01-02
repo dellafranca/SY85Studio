@@ -55,14 +55,15 @@ int main(int argc,char** argv){
   auto wrong=fixture((s+1)%songs);assert(!directory.receive(wrong,t+10));
   auto device=source;device[2]=1;assert(!directory.receive(device,t+10));
   assert(!directory.receive(source,t+3001));
-  assert(directory.receive(source,t+20));assert(directory.entries()[s]==std::string("TestSon")+char('0'+s));
+  assert(directory.receive(source,t+20));assert(directory.snapshots()[s]==source);assert(directory.entries()[s]==std::string("TestSon")+char('0'+s));
   assert(!directory.receive(source,t+21));
  }
  assert(!directory.active());directory.begin(4000);assert(directory.sent(0,4000));
  assert(directory.expired(7001));assert(directory.quarantine(7001)>=7201);directory.cancel();assert(!directory.next(8000));
  auto odd=fixture(3);put(odd,0,3,0);checksum(odd);assert(!valid(odd)&&directory.capture(odd));assert(directory.entries()[3]=="TestSong");
  auto blank=fixture(4);std::fill_n(blank.begin()+nameOffset,8,32);checksum(blank);assert(directory.capture(blank)&&directory.entries()[4]&&directory.entries()[4]->empty());
- directory.clear();assert(!directory.entries()[3]&&!directory.entries()[4]);
+ assert(directory.snapshots()[3]==odd);
+ directory.clear();assert(!directory.entries()[3]&&!directory.entries()[4]&&directory.snapshots()[3].empty());
  auto b=fixture(2);assert(valid(b));assert(b[126]==0&&wire(b,15,1)==207);
  assert(matches(b,2,100,99)&&!matches(b,1,100,99)&&!matches(b,2,100,101));
  auto r=request(2);assert(r.size()==31&&r[12]=='M'&&r[13]=='U'&&r[28]==0&&r[29]==2&&allowedBridgeTx(r));assert(request(10).empty());

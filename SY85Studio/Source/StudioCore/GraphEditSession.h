@@ -31,35 +31,75 @@ inline std::optional<GraphEditTarget> graphEditTarget(const HierarchyView& view,
  return result;
 }
 // The preview is a temporary edit-buffer audition, never deployment of a
-// Song. A Performance may refer only to exact, addressed internal Voices
-// whose bytes will be read and compared BEFORE switching hardware modes.
+// Song. Exact internal dependencies are verified before changing modes.
+// An unchanged unresolved native reference may use the synth’s current Voice;
+// this is explicitly a hardware-reference audition, not a complete project patch.
 struct GraphPreviewCandidate {
  Bytes buffer;
  std::vector<Bytes> dependencies;
  int note=60,velocity=90;
+ uint8_t referenceLayers=0; // unchanged native references without local Voice bytes
  bool operator==(const GraphPreviewCandidate&)const=default;
 };
+inline bool previewVoiceFrame(std::span<const uint8_t> v){
+ if(!sy85::validSessionVoice(v))return false;
+ auto w=waves::reference(v);
+ return w.preset()&&(w.bankFlags&~4)==0&&w.number>=1&&w.number<=244;
+}
+struct PreviewDependency{dep::Slot slot;Bytes expected;};
+inline std::optional<std::vector<PreviewDependency>> performancePreviewReads(const GraphPreviewCandidate& p){
+ const auto& b=p.buffer;using F=pf::Field;
+ if(!pf::capture(b)||!pf::layout(b)||p.dependencies.size()>4||(p.referenceLayers&0xf0))return {};
+ std::vector<PreviewDependency> reads;size_t index=0;bool playable=false;
+ for(int l=0;l<4;++l){
+  const bool reference=(p.referenceLayers&(1<<l))!=0;
+  if(!pf::value(b,l,F::enabled)){if(reference)return {};continue;}
+  if(pf::internalBank(b,l)){
+   const dep::Slot slot{dep::Kind::voice,pf::value(b,l,F::bank)-1,pf::value(b,l,F::program)};
+   if(reference)reads.push_back({slot,{}});
+   else{
+    if(index>=p.dependencies.size())return {};
+    const auto& v=p.dependencies[index++];
+    if(!dep::matchesStoredReply(v,slot)||!previewVoiceFrame(v))return {};
+    reads.push_back({slot,v});
+   }
+  }else if(!reference||!pf::factoryReferenceBank(b,l))return {};
+  playable|=p.note>=pf::value(b,l,F::noteLow)&&p.note<=pf::value(b,l,F::noteHigh)&&
+            p.velocity>=pf::value(b,l,F::velLow)&&p.velocity<=pf::value(b,l,F::velHigh);
+ }
+ if(!playable||index!=p.dependencies.size())return {};
+ // Repeated identical slot reads add delay but no additional verification.
+ std::vector<PreviewDependency> unique;
+ for(auto& read:reads){
+  auto seen=std::find_if(unique.begin(),unique.end(),[&](const auto& d){return d.slot==read.slot;});
+  if(seen==unique.end())unique.push_back(read);
+  else if(seen->expected.empty())seen->expected=read.expected;
+  else if(!read.expected.empty()&&seen->expected!=read.expected)return {};
+ }
+ return unique;
+}
 inline bool validGraphPreview(const GraphPreviewCandidate& p){
  if(p.note<0||p.note>127||p.velocity<1||p.velocity>127)return false;
  const auto& b=p.buffer;
  if(sy85::validSessionVoice(b)&&b[2]==0&&b[30]==127&&b[31]==0){
-  auto w=waves::reference(b);
-  return p.dependencies.empty()&&w.preset()&&(w.bankFlags&~4)==0&&w.number>=1&&w.number<=244;
+  return p.dependencies.empty()&&!p.referenceLayers&&previewVoiceFrame(b);
  }
- if(!pf::capture(b)||!pf::layout(b)||p.dependencies.empty()||p.dependencies.size()>4)return false;
+ return performancePreviewReads(p).has_value();
+}
+inline bool unchangedPreviewReference(const Graph& graph,Id sound,std::span<const uint8_t> raw,int l){
+ const auto* node=graph.find(sound);const auto* asset=graph.get<Sound>(sound);
+ if(!node||!asset||asset->waveform||!node->origin.unresolved||node->origin.profile!="SY85")return false;
  using F=pf::Field;
- size_t index=0;bool playable=false;
- for(int l=0;l<4;++l)if(pf::value(b,l,F::enabled)){
-  if(!pf::internalBank(b,l)||index>=p.dependencies.size())return false;
-  const dep::Slot slot{dep::Kind::voice,pf::value(b,l,F::bank)-1,pf::value(b,l,F::program)};
-  const auto& v=p.dependencies[index++];
-  if(!dep::matchesStoredReply(v,slot)||!sy85::validSessionVoice(v))return false;
-  auto w=waves::reference(v);
-  if(!w.preset()||(w.bankFlags&~4)!=0||w.number<1||w.number>244)return false;
-  playable|=p.note>=pf::value(b,l,F::noteLow)&&p.note<=pf::value(b,l,F::noteHigh)&&
-            p.velocity>=pf::value(b,l,F::velLow)&&p.velocity<=pf::value(b,l,F::velHigh);
+ if(pf::internalBank(raw,l)){
+  const dep::Slot slot{dep::Kind::voice,pf::value(raw,l,F::bank)-1,pf::value(raw,l,F::program)};
+  // Ambiguous backup or mismatched address is not a missing reference.
+  const auto label=dep::slotName(slot)+" | Missing backup";
+  return node->origin.native.empty()&&
+   (node->origin.locator.starts_with(label)||node->origin.locator.find(" | "+label)!=std::string::npos);
  }
- return playable&&index==p.dependencies.size();
+ if(!pf::factoryReferenceBank(raw,l)||node->origin.native.size()!=pf::layerStride)return false;
+ const auto off=pf::layerOffset(l);const auto& v=node->origin.native;
+ return v[0]==raw[off]&&v[1]==raw[off+1]&&v[3]==raw[off+3];
 }
 inline std::optional<GraphPreviewCandidate> graphPreviewCandidate(const HierarchyView& view){
  const auto f=view.selection().focus;auto b=view.branch();
@@ -70,20 +110,22 @@ inline std::optional<GraphPreviewCandidate> graphPreviewCandidate(const Hierarch
   if(raw->at(2)!=0||!view.layers())return {};
   p.buffer=pf::editBuffer(*raw);
   using F=pf::Field;
+  bool first=true;
   for(int l=0;l<4;++l){
    const auto& layer=view.layers()->layers[l];
    if(layer.enabled!=bool(pf::value(*raw,l,F::enabled)))return {};
    if(!layer.enabled)continue;
-   if(!pf::internalBank(*raw,l)||layer.low!=pf::value(*raw,l,F::noteLow)||layer.high!=pf::value(*raw,l,F::noteHigh)||
+   if(layer.low!=pf::value(*raw,l,F::noteLow)||layer.high!=pf::value(*raw,l,F::noteHigh)||
       layer.velocityLow!=pf::value(*raw,l,F::velLow)||layer.velocityHigh!=pf::value(*raw,l,F::velHigh))return {};
    HierarchyView child(view.project(),view.selection());child.selectLayer(l);child.focus(Focus::sound);
-   if(voiceAuditionCandidate(child).empty())return {};
-   const auto* v=soundParameterSource(view.project().graph,layer.sound);if(!v)return {};
-   if(p.dependencies.empty()){
+   const auto* v=soundParameterSource(view.project().graph,layer.sound);
+   if(v&&!voiceAuditionCandidate(child).empty()&&pf::internalBank(*raw,l))p.dependencies.push_back(*v);
+   else if(unchangedPreviewReference(view.project().graph,layer.sound,*raw,l))p.referenceLayers|=uint8_t(1<<l);
+   else return {};
+   if(first){first=false;
     p.note=std::clamp(60,int(layer.low),int(layer.high));
     p.velocity=std::clamp(90,int(layer.velocityLow),int(layer.velocityHigh));
    }
-   p.dependencies.push_back(*v);
   }
   return validGraphPreview(p)?std::optional<GraphPreviewCandidate>(p):std::nullopt;
  }
@@ -120,7 +162,8 @@ private:
  bool closing_=false,switched_=false,written_=false,restored_=false,dragging_=false;
  int held_=0;
  bool previewOnly_=false,dependencyMismatch_=false;
- std::vector<Bytes> dependencies_;size_t dependencyIndex_=0;
+ std::vector<PreviewDependency> dependencies_;size_t dependencyIndex_=0;
+ bool hardwareReferences_=false;
  const char* reason_="";
  void next(Phase p,uint64_t now,uint64_t delay=0){phase_=p;due=now+delay;deadline=due+3000;}
  void exitThen(Phase p,uint64_t now){afterExit=p;next(Phase::exitPress,now,200);}
@@ -170,6 +213,7 @@ private:
  }
 public:
  bool previewOnly()const{return previewOnly_;}
+ bool hardwareReferences()const{return hardwareReferences_;}
  bool dependencyMismatch()const{return dependencyMismatch_;}
  bool active()const{return phase_!=Phase::idle&&phase_!=Phase::done&&phase_!=Phase::failed;}
  bool editing()const{return phase_==Phase::live&&!closing_;}
@@ -218,14 +262,15 @@ public:
    if(!p||p->kind!=dep::Kind::performance||target.slot.kind!=dep::Kind::voice||!dep::matchesStoredReply(target.parent,*p))return false;
   }
   target_=std::move(target);
-  previewOnly_=dependencyMismatch_=false;dependencies_.clear();dependencyIndex_=0;
+  previewOnly_=dependencyMismatch_=hardwareReferences_=false;dependencies_.clear();dependencyIndex_=0;
   candidate_=performance()?pf::editBuffer(target_.stored):editVoice(target_.stored,target_.stored[211]);
   return reset(mixer,now);
  }
  bool beginPreview(const GraphPreviewCandidate& p,std::span<const uint8_t> mixer,uint64_t now){
   if(active()||!multi::valid(mixer)||mixer[2]!=0||!validGraphPreview(p))return false;
   target_={{pf::capture(p.buffer)?dep::Kind::performance:dep::Kind::voice,0,0},p.buffer,{}};
-  candidate_=p.buffer;dependencies_=p.dependencies;dependencyIndex_=0;
+  candidate_=p.buffer;dependencies_=pf::capture(p.buffer)?*performancePreviewReads(p):std::vector<PreviewDependency>{};dependencyIndex_=0;
+  hardwareReferences_=p.referenceLayers!=0;
   previewOnly_=true;dependencyMismatch_=false;
   return reset(mixer,now);
  }
@@ -269,7 +314,7 @@ public:
    case Phase::preMixer:step(multi::request(mixer_[31]),Phase::preMixerReply);break;
    case Phase::parentRead:step(dep::storedRequest(*dep::address(target_.parent)),Phase::parentReply);break;
    case Phase::targetRead:step(dep::storedRequest(target_.slot),Phase::targetReply);break;
-   case Phase::dependencyRead:step(dep::storedRequest(*dep::address(dependencies_[dependencyIndex_])),Phase::dependencyReply);break;
+   case Phase::dependencyRead:step(dep::storedRequest(dependencies_[dependencyIndex_].slot),Phase::dependencyReply);break;
    case Phase::modePress:if(step(remotePatchMode(performance(),true),Phase::modeRelease,100)){held_=performance()?11:12;switched_=true;}break;
    case Phase::modeRelease:if(step(remotePatchMode(performance(),false),Phase::capture,500))held_=0;break;
    case Phase::capture:step(bufferRequest(),Phase::captureReply);break;
@@ -316,8 +361,9 @@ public:
    return true;
   }
   if(phase_==Phase::dependencyReply&&kind('V','C')){
-   if(!equal(raw,dependencies_[dependencyIndex_])){
-    dependencyMismatch_=true;fail("Performance preview unavailable: an enabled Voice differs from the stored patch");
+   const auto& read=dependencies_[dependencyIndex_];
+   if(!dep::matchesStoredReply(raw,read.slot)||!previewVoiceFrame(raw)||(!read.expected.empty()&&!equal(raw,read.expected))){
+    dependencyMismatch_=true;fail("Performance preview unavailable: an enabled Voice is unsupported or differs from the stored patch");
    }else next(++dependencyIndex_==dependencies_.size()?Phase::modePress:Phase::dependencyRead,now,200);
    return true;
   }

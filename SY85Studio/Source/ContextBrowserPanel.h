@@ -14,7 +14,8 @@ class ContextBrowserPanel final:public juce::Component,private juce::ListBoxMode
  juce::ListBox list;
  HierarchyAction import{"Import patch bank..."},save{"Save draft..."},discard{"Discard draft"};
  std::vector<size_t> rows;
- void filter(){
+ void filter(bool preserveScroll=false){
+  const auto y=list.getViewport()->getViewPositionY();
   rows.clear();int current=-1;
   for(size_t i=0;i<context.choices.size();++i){
    const auto& c=context.choices[i];
@@ -22,7 +23,8 @@ class ContextBrowserPanel final:public juce::Component,private juce::ListBoxMode
    if(c.current)current=int(rows.size());
    rows.push_back(i);
   }
-  list.updateContent();list.deselectAllRows();if(current>=0)list.selectRow(current,false);
+  list.updateContent();list.deselectAllRows();if(current>=0)list.selectRow(current,preserveScroll);
+  if(preserveScroll)list.getViewport()->setViewPosition(0,y);
   list.repaint();
  }
  int getNumRows()override{return int(rows.size());}
@@ -72,7 +74,7 @@ public:
   save.setVisible(context.draft);discard.setVisible(context.draft);
   list.setEnabled(!context.busy);import.setEnabled(!context.busy);save.setEnabled(!context.busy);discard.setEnabled(!context.busy);
   search.setVisible(!context.choices.empty());
-  filter();resized();
+  resized();filter(same);
  }
  void setNotice(juce::String text){notice.setText(text,juce::dontSendNotification);notice.setTooltip(text);}
  void resized()override{

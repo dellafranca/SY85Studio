@@ -1,23 +1,26 @@
 #pragma once
 #include "Multi.h"
 namespace sy85::multi {
+using SongSnapshots=std::array<Bytes,songs>;
 using SongNames=std::array<std::optional<std::string>,songs>;
-// Catalogues names only, never grants authority to edit a currently selected
+// Catalogues names and read-only snapshots, never grants authority to edit a currently selected
 // Song. Every reply must match the requested device, slot and timeout.
 class SongCatalog {
  SongNames names{};
+ SongSnapshots snapshots_{};
  int cursor=-1;
  bool missingOnly=false;
  uint64_t due=0,deadline=0;
 public:
  const SongNames& entries()const noexcept{return names;}
+ const SongSnapshots& snapshots()const noexcept{return snapshots_;}
  bool active()const noexcept{return cursor>=0;}
  int index()const noexcept{return cursor;}
- void clear(){cancel();names={};}
+ void clear(){cancel();names={};snapshots_={};}
  bool complete()const{return std::all_of(names.begin(),names.end(),[](const auto& n){return n.has_value();});}
  void begin(uint64_t now,bool onlyMissing=false){
   cancel();missingOnly=onlyMissing;
-  if(!onlyMissing)names={};cursor=0;due=now;
+  if(!onlyMissing){names={};snapshots_={};}cursor=0;due=now;
   advanceKnown();
  }
  void advanceKnown(){
@@ -47,7 +50,9 @@ public:
   for(int i=0;i<8;++i){auto c=b[nameOffset+i];name+=c>=32&&c<127?char(c):' ';}
   while(!name.empty()&&name.back()==' ')name.pop_back();
   auto first=name.find_first_not_of(' ');if(first!=std::string::npos)name.erase(0,first);
-  names[b[31]]=std::move(name);return true;
+  names[b[31]]=std::move(name);
+  snapshots_[b[31]]=Bytes(b.begin(),b.end());
+  return true;
  }
  bool receive(std::span<const uint8_t> b,uint64_t now){
   if(!active()||!deadline||now>deadline||!nameFrame(b)||b[31]!=cursor||!capture(b))return false;

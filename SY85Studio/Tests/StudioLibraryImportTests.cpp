@@ -94,14 +94,17 @@ int main(int argc,char**argv){
   project.active=*graph.add("Song",arrangement);
   GraphDraft d(project);
   HierarchySelection pick{0,0,-1,Focus::track};
-  std::vector<lib::Bank> banks{bank};
+  auto choicesBank=bank;
+  // Use a separate address for a distinct sound to preserve PF dependency identity.
+  auto alternate=voice(raw,0,1,"TestTwo");add(choicesBank,alternate);
+  std::vector<lib::Bank> banks{choicesBank};
   const auto context=contextBrowser(HierarchyView(project,pick),false,false,banks);
   assert(context.kind==BrowserKind::instruments&&context.target==originalInst);
   auto pfRow=std::find_if(context.choices.begin(),context.choices.end(),[](const auto& row){return row.bank==0&&row.entry==0;});
   assert(pfRow!=context.choices.end());
-  assert(!d.chooseBrowser(pick,*pfRow,&bank,d.generation()+1));
+  assert(!d.chooseBrowser(pick,*pfRow,&choicesBank,d.generation()+1));
   assert(d.project()==project);
-  assert(d.chooseBrowser(pick,*pfRow,&bank,d.generation()));
+  assert(d.chooseBrowser(pick,*pfRow,&choicesBank,d.generation()));
   const auto instrument=d.project().graph.get<Arrangement>(project.active)->tracks[0].instrument;
   assert(instrument!=originalInst&&performanceMixSource(d.project().graph,instrument));
   auto perfPreview=graphPreviewCandidate(HierarchyView(d.project(),pick));
@@ -112,13 +115,23 @@ int main(int argc,char**argv){
   pick.focus=Focus::layer;
   const auto voices=contextBrowser(HierarchyView(d.project(),pick),true,false,banks);
   assert(voices.kind==BrowserKind::voices);
-  auto voiceRow=std::find_if(voices.choices.begin(),voices.choices.end(),[](const auto& row){return row.bank==0&&row.entry==1;});
+  auto voiceRow=std::find_if(voices.choices.begin(),voices.choices.end(),[](const auto& row){return row.bank==0&&row.name=="TestTwo";});
   assert(voiceRow!=voices.choices.end());
+  assert(std::count_if(voices.choices.begin(),voices.choices.end(),[](const auto& c){return c.name=="TestOne";})==1);
+  assert(std::count_if(voices.choices.begin(),voices.choices.end(),[](const auto& c){return c.current;})==1);
   assert(std::none_of(voices.choices.begin(),voices.choices.end(),[](const auto& row){return row.bank==0&&row.entry==0;}));
-  assert(d.chooseBrowser(pick,*voiceRow,&bank,d.generation()));
+  assert(d.chooseBrowser(pick,*voiceRow,&choicesBank,d.generation()));
   auto branch=HierarchyView(d.project(),pick).branch();
   assert(branch.instrument!=originalInst&&!soundShared(d.project().graph,branch.sound));
   assert(d.project().graph.get<Arrangement>(project.active)->tracks[1].instrument==originalInst);
+  auto list=contextBrowser(HierarchyView(d.project(),pick),true,false,banks);
+  assert(list.choices.size()==2&&std::count_if(list.choices.begin(),list.choices.end(),[](const auto& c){return c.current&&c.name=="TestTwo";})==1);
+  auto originalRow=std::find_if(list.choices.begin(),list.choices.end(),[](const auto& c){return c.name=="TestOne";});
+  assert(originalRow!=list.choices.end());
+  assert(d.chooseBrowser(pick,*originalRow,nullptr,d.generation()));
+  list=contextBrowser(HierarchyView(d.project(),pick),true,false,banks);
+  assert(list.choices.size()==2&&std::count_if(list.choices.begin(),list.choices.end(),[](const auto& c){return c.current&&c.name=="TestOne";})==1);
+  branch=HierarchyView(d.project(),pick).branch();
   pick.focus=Focus::sound;
   auto waves=contextBrowser(HierarchyView(d.project(),pick),true,false,banks);
   assert(waves.kind==BrowserKind::waves&&waves.choices.size()==244);
@@ -136,4 +149,46 @@ int main(int argc,char**argv){
   auto saved=project::encode(d.project());assert(saved&&project::decode(*saved)==d.project());
  }
 
+
+ // Draft keeps the entire read-only Song catalogue visible and does not
+ // modify the original mixer, project root, or underlying backup.
+ {
+  m::SongSnapshots songs;
+  for(int j=0;j<m::songs;++j){
+   Bytes b(m::wireSize,0);b[0]=0xf0;b[1]=0x43;b[3]=0x7a;b[4]=(b.size()-8)/128;b[5]=(b.size()-8)%128;
+   std::string header="LM  0065MU";std::copy(header.begin(),header.end(),b.begin()+6);b[31]=j;b.back()=0xf7;
+   std::string name="Arrange"+std::to_string(j);std::copy(name.begin(),name.end(),b.begin()+105);
+   for(int t=0;t<16;++t){m::put(b,t,0,0x10);m::put(b,t,1,t);m::put(b,t,2,100);m::put(b,t,3,64);m::put(b,t,4,64);m::put(b,t,5,32);}
+   m::checksum(b);assert(m::valid(b));songs[j]=b;
+  }
+  Project p;dep::Index empty;Sy85Dependencies resolver(p.graph,empty);p.active=resolver.importMulti(songs[1]);GraphDraft d(p);
+  auto browsed=contextBrowser(HierarchyView(d.project()),true,false,{},songs);
+  assert(browsed.choices.size()==10&&browsed.choices[1].current&&browsed.choices[0].song==0);
+  assert(d.chooseCatalogSong(songs[0],d.generation()));
+  assert(d.project().active!=p.active&&d.project().graph.find(p.active)->origin.native==songs[1]);
+  assert(d.project().graph.find(d.project().active)->origin.native==songs[0]&&!nativeMultiRoot(HierarchyView(d.project())));
+  browsed=contextBrowser(HierarchyView(d.project()),true,false,{},songs);
+  assert(browsed.choices.size()==10&&browsed.choices[0].current&&browsed.choices[1].asset==p.active);
+  assert(d.chooseRoot(p.active,d.generation()));
+  assert(d.project().graph.find(p.active)->origin.native==songs[1]);
+ }
+ // A missing native internal reference may be read from actual hardware
+ // (with exact slot validation), whereas an ambiguous or edited reference
+ // is not silently auditioned as a different patch.
+ {
+  auto raw=performance(0,0,0,0);const auto off=pf::layerOffset(1);
+  raw[off+2]=1;raw[off+3]=1;m::checksum(raw);
+  Project p;dep::Index index;index.records[{dep::Kind::voice,0,0}].push_back(v);
+  Sy85Dependencies resolver(p.graph,index);p.active=resolver.importPerformance(raw);
+  auto audition=graphPreviewCandidate(HierarchyView(p));
+  assert(audition&&audition->referenceLayers==2&&audition->dependencies==std::vector<Bytes>{v});
+  auto reads=performancePreviewReads(*audition);assert(reads&&reads->size()==2&&reads->at(1).expected.empty()&&reads->at(1).slot.program==1);
+  auto changed=raw;changed[off+1]=0x10;m::checksum(changed);
+  Project q;Sy85Dependencies alias(q.graph,index);q.active=alias.importPerformance(changed);
+  audition=graphPreviewCandidate(HierarchyView(q));assert(audition&&audition->referenceLayers==2);
+  reads=performancePreviewReads(*audition);assert(reads&&reads->size()==1);
+  auto altered=*q.graph.get<Instrument>(q.active);altered.layers[1].sound=altered.layers[0].sound;
+  auto node=*q.graph.find(q.active);assert(q.graph.replace(q.active,node.revision,node.name,altered,node.origin));
+  assert(!graphPreviewCandidate(HierarchyView(q)));
+ }
 }

@@ -82,6 +82,21 @@ public:
   if(!selectWorkspaceRoot(current_,id))return fail("Choose an available graph root.");
   ++generation_;message_="Graph root selected. Local draft only.";return true;
  }
+ // A previously read Song is a new local arrangement, not a MIDI selection.
+ bool chooseCatalogSong(const Bytes& raw,uint64_t expected){
+  if(!guard(expected)||!multi::valid(raw)||raw[2]!=0)return fail("Song snapshot unavailable.");
+  for(const auto& [id,n]:current_.graph.nodes())if(browserSongSlot(n)==raw[31])return chooseRoot(id,expected);
+  Id id=none;
+  std::optional<sy85::ProjectState> old;
+  if(current_.originalV1)old=sy85::decodeProjectState(*current_.originalV1);
+  auto index=dep::index(old?std::span<const uint8_t>(old->multiBackup):std::span<const uint8_t>{});
+  if(!index)return fail("Patch backup unavailable.");
+  if(!change(expected,"Opened "+browserSongName(raw),[&](Graph& g){
+   try{Sy85Dependencies resolver(g,*index,"Song catalogue local copy");id=resolver.importMulti(raw);return id!=none;}
+   catch(const std::exception&){return fail("Could not open Song snapshot.");}
+  }))return false;
+  return chooseRoot(id,generation_);
+ }
  bool canUndo()const{return !undo_.empty();}
  bool canRedo()const{return !redo_.empty();}
  bool undo(uint64_t expected){return replay(expected,undo_,redo_,"Undid");}

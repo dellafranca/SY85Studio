@@ -233,6 +233,23 @@ int main(int argc,char** argv){
   auto pf=pfLive;pf[pf::layerOffset(1)+2]=0;m::checksum(pf);
   auto invalidPerf=GraphPreviewCandidate{pfLive,{voice,voice}};
   assert(!validGraphPreview(invalidPerf));
+  // Missing internal Voice reference: read the exact slot, but never
+  // accept an unexpected address or a non-preset/unsupported Voice.
+  GraphPreviewCandidate reference{pf,{}};reference.referenceLayers=1;
+  assert(validGraphPreview(reference));
+  for(bool wrongSlot:{false,true}){
+   GraphEditSession session;assert(session.beginPreview(reference,mu,100)&&session.hardwareReferences());
+   auto wrong=voice;wrong[31]=1;m::checksum(wrong);
+   unsigned requests=0;
+   for(uint64_t now=100;now<10000&&session.active()&&!session.switched();now+=100){
+    session.tick(now,true,true,[&](const Bytes& b){assert(sy85::allowedBridgeTx(b));if(b==dep::storedRequest({dep::Kind::voice,0,0}))++requests;return true;},
+     [](const Bytes&){assert(false);return false;},[](const Bytes&){assert(false);return false;});
+    if(session.phase()==P::preSetupReply)assert(session.receive(ss,now));
+    else if(session.phase()==P::preMixerReply)assert(session.receive(mu,now));
+    else if(session.phase()==P::dependencyReply)assert(session.receive(wrongSlot?wrong:voice,now));
+   }
+   assert(requests==1&&session.switched()!=wrongSlot&&session.dependencyMismatch()==wrongSlot&&!session.written());
+  }
   for(bool perf:{false,true})for(int failure=0;failure<4;++failure){
    if(!perf&&failure==1)continue;
    GraphPreviewCandidate selected{perf?pf:candidate,perf?std::vector<Bytes>{voice}:std::vector<Bytes>{}};

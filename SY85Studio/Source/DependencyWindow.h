@@ -292,8 +292,9 @@ public:
  }
  void setWaveStage(std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int)> action){panel.hierarchy.onWaveStage=std::move(action);}
  void setBrowserChanged(std::function<void()> cb){panel.hierarchy.onBrowserChanged=std::move(cb);}
- sy85::studio::BrowserContext browserContext()const{
-  auto ctx=panel.hierarchy.browserContext();
+ bool setSongSnapshots(const sy85::multi::SongSnapshots& next){return panel.hierarchy.setSongSnapshots(next);}
+ sy85::studio::BrowserContext browserContext(bool includeChoices=true)const{
+  auto ctx=panel.hierarchy.browserContext(includeChoices);
   if(panel.mode!=View::hierarchy||previewBusy){ctx.busy=true;if(panel.mode!=View::hierarchy)ctx.notice="Return to the graph to assign."; }
   return ctx;
  }

@@ -54,7 +54,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.26";
+static constexpr char studioDisplayVersion[]="2.0-dev.27";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1702,11 +1702,11 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    return "Preview this patch from a verified Song. No hardware change.";
   if(!showMulti&&(!processor.hardwareLive()||dirty||slotUnconfirmed))return "Receive the current Voice to enable previews.";
   if(!sy85::validPreview({hardwareBrowser.receiveChannel(),candidate.note,candidate.velocity}))return "Preview MIDI channel unavailable.";
-  const auto ctx=dependencyWindow->browserContext();const auto now=nowMs();
+  const auto ctx=dependencyWindow->browserContext(false);const auto now=nowMs();
   juce::MemoryBlock state;processor.getStateInformation(state);
   pendingProjectPreview=PendingProjectPreview{candidate,ctx.selection,ctx.root,ctx.target,
-    processor.midiEpoch(),now+150,now+6500,std::move(state)};
-  return "Preview queued. Keep sequencer stopped; release any held notes.";
+    processor.midiEpoch(),now,now+6500,std::move(state)};
+  return candidate.referenceLayers?"Preview queued: using current hardware Voices for missing local patches.":"Preview queued. Keep sequencer stopped; release any held notes.";
  }
  void tickProjectPreview(){
   if(!pendingProjectPreview)return;
@@ -1715,7 +1715,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(!projectPreviewRoute()||p.epoch!=processor.midiEpoch()){
    cancel("Preview cancelled: connection or graph changed.");return;
   }
-  const auto ctx=dependencyWindow->browserContext();juce::MemoryBlock state;processor.getStateInformation(state);
+  const auto ctx=dependencyWindow->browserContext(false);juce::MemoryBlock state;processor.getStateInformation(state);
   if(ctx.root!=p.root||ctx.target!=p.target||ctx.selection!=p.selection||
      dependencyWindow->projectPreviewCandidate()!=std::optional<sy85::studio::GraphPreviewCandidate>(p.candidate)||state!=p.state){
    cancel("Preview cancelled: selection or hardware snapshot changed.");return;
@@ -1824,7 +1824,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   processor.setGraphSessionRouting(false);startTimerHz(10);
   if(!verified&&!declined&&graphSessionRoute()){processor.clearOutgoingMidi();graphSessionReleaseKey();}
   auto message=juce::String(preview?"Preview | ":"Live session | ")+graphSession.reason();
-  if(preview&&verified)message=graphPreviewNoteSent?"Preview complete - Song restored and verified.":"Song restored; preview note unavailable.";
+  if(preview&&verified)message=graphPreviewNoteSent?(graphSession.hardwareReferences()?"Hardware-reference preview complete - Song restored and verified.":"Preview complete - Song restored and verified."):"Song restored; preview note unavailable.";
   append(message);
   if(!verified&&!declined){
    disconnectMulti();multiQuarantine=nowMs()+3000;
@@ -1908,7 +1908,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     graphSessionOpened=true;
     graphPreviewNoteSent=graphSessionAuthority()&&playAudition(graphSessionChannel,graphPreviewNote,graphPreviewVelocity);
     graphPreviewEnd=nowMs()+1100;
-    dependencyWindow->auditioning(true,"PREVIEW | Playing selected project patch...");
+    dependencyWindow->auditioning(true,graphSession.hardwareReferences()?"PREVIEW | Playing hardware-referenced Voices...":"PREVIEW | Playing selected project patch...");
    }
    if(graphSession.editing()&&graphSessionOpened&&nowMs()>=graphPreviewEnd){
     graphSessionReturn();dependencyWindow->auditioning(true,"PREVIEW | Restoring original Song...");
@@ -2729,6 +2729,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   refreshMulti();resizeForPanels();
  }
  void refreshMulti(){
+  if(dependencyWindow&&dependencyWindow->setSongSnapshots(songCatalog.snapshots()))syncContextBrowser();
   if(!showMulti)return;
   auto m=processor.readMulti();bool valid=sy85::multi::valid(m.raw);
   juce::String name=valid?juce::String::fromUTF8(reinterpret_cast<const char*>(m.raw.data()+sy85::multi::nameOffset),8).trim():juce::String("No Multi received");
@@ -4347,6 +4348,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   hardwareBrowser.setVisible(showSlots&&!context);contextBrowser.setVisible(showSlots&&context);
  }
  void syncContextBrowser(){
+  if(dependencyWindow)dependencyWindow->setSongSnapshots(songCatalog.snapshots());
   if(dependencyWindow&&showGraphWorkspace&&!showLibrary&&!showSamples)
    contextBrowser.setContext(dependencyWindow->browserContext());
   else contextBrowser.setContext({});
