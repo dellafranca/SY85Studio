@@ -39,7 +39,7 @@ class ContextBrowserPanel final:public juce::Component,private juce::ListBoxMode
  void choose(int row){
   if(context.busy||row<0||size_t(row)>=rows.size()||!onChoose)return;
   auto choice=context.choices[rows[size_t(row)]];
-  if(!choice.current)onChoose(context,choice);
+  if(!choice.current||context.draft)onChoose(context,choice);
  }
  void listBoxItemClicked(int row,const juce::MouseEvent&)override{choose(row);}
  void returnKeyPressed(int row)override{choose(row);}

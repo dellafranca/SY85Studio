@@ -1,4 +1,5 @@
 #include "StudioCore/GraphDraft.h"
+#include "StudioCore/GraphEditSession.h"
 #include "StudioCore/ArrangementPlan.h"
 #include <cassert>
 #include <fstream>
@@ -103,6 +104,8 @@ int main(int argc,char**argv){
   assert(d.chooseBrowser(pick,*pfRow,&bank,d.generation()));
   const auto instrument=d.project().graph.get<Arrangement>(project.active)->tracks[0].instrument;
   assert(instrument!=originalInst&&performanceMixSource(d.project().graph,instrument));
+  auto perfPreview=graphPreviewCandidate(HierarchyView(d.project(),pick));
+  assert(perfPreview&&pf::capture(perfPreview->buffer)&&perfPreview->dependencies==std::vector<Bytes>{v});
   assert(d.project().graph.get<Arrangement>(project.active)->tracks[1].instrument==originalInst);
   assert(d.undo(d.generation()));
   assert(d.project().graph.nodes()==project.graph.nodes());
@@ -125,6 +128,9 @@ int main(int argc,char**argv){
   auto selected=HierarchyView(d.project(),pick).branch();
   assert(selected.sound!=branch.sound);
   auto staged=soundParameterSource(d.project().graph,selected.sound);assert(staged&&sy85::waves::reference(*staged).number==wave->wave);
+  auto audition=graphPreviewCandidate(HierarchyView(d.project(),pick));
+  assert(audition&&audition->dependencies.empty()&&audition->buffer==sy85::editVoice(*staged,(*staged)[211]));
+  assert(sy85::waves::reference(audition->buffer).number==wave->wave);
   assert(d.undo(d.generation())&&d.project().graph.nodes()==beforeWave.graph.nodes());
   assert(d.redo(d.generation()));
   auto saved=project::encode(d.project());assert(saved&&project::decode(*saved)==d.project());

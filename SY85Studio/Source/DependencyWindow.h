@@ -136,7 +136,7 @@ private:
        "Only the current native edit-buffer root can be opened for hardware editing. Drafts remain local.");
   }
   void updateReports(const sy85::studio::Project& p,bool draft){
-   heading.setText(draft?"Offline draft — changes are local":p.active?"Local snapshot":"No snapshot — choose a patch or open a draft",juce::dontSendNotification);
+   heading.setText(draft?"Project draft - Song unchanged":p.active?"Local snapshot":"No snapshot - choose a patch or open a draft",juce::dontSendNotification);
    heading.setColour(juce::Label::textColourId,draft?StudioLook::accent():StudioLook::ink());
    auto state=p.originalV1?sy85::decodeProjectState(*p.originalV1):std::optional<sy85::ProjectState>{};
    auto stats=state?sy85::studio::patchBackupSummary(state->multiBackup):std::optional<sy85::studio::PatchBackupSummary>{};
@@ -180,7 +180,7 @@ private:
    tree.setVisible(mode==View::tree);selection.setVisible(mode==View::tree);
    if(mode==View::tree)heading.setText("Dependency report — Tools to return to graph",juce::dontSendNotification);
    else if(mode==View::allocation)heading.setText("Allocation preview — Tools to return to graph",juce::dontSendNotification);
-   else heading.setText(hierarchy.draftActive()?"Offline draft — changes are local":hierarchy.project().active?(pinned?"Saved local snapshot":matchesNativeRoot()?"Current snapshot":"Local snapshot"):"No snapshot",juce::dontSendNotification);
+   else heading.setText(hierarchy.draftActive()?"Project draft - Song unchanged":hierarchy.project().active?(pinned?"Saved local snapshot":matchesNativeRoot()?"Current snapshot":"Local snapshot"):"No snapshot",juce::dontSendNotification);
    allocationView.setVisible(mode==View::allocation);hierarchy.setVisible(mode==View::hierarchy);refreshReadAction();resized();if(hierarchy.onBrowserChanged)hierarchy.onBrowserChanged();
   }
   void resized()override{
@@ -305,6 +305,12 @@ public:
  void browserSave(){if(!previewBusy&&panel.mode==View::hierarchy)panel.hierarchy.browserSave();}
  void browserDiscard(){if(!previewBusy&&panel.mode==View::hierarchy)panel.hierarchy.browserDiscard();}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
+ bool draftActive()const{return panel.hierarchy.draftActive();}
+ std::optional<sy85::studio::GraphPreviewCandidate> projectPreviewCandidate()const{
+  if(previewBusy||panel.mode!=View::hierarchy)return {};
+  return panel.hierarchy.projectPreviewCandidate();
+ }
+ void setProjectPreview(std::function<juce::String(const sy85::studio::GraphPreviewCandidate&)> cb){panel.hierarchy.onProjectPreview=std::move(cb);}
  bool graphHistory(bool redo){return panel.hierarchy.graphHistory(redo);}
  bool liveSoundGestureContext()const{return panel.hierarchy.liveSoundGestureContext();}
  bool livePerformanceGestureContext(sy85::studio::PerformanceParameter key)const{return panel.hierarchy.livePerformanceGestureContext(key);}

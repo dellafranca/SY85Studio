@@ -472,7 +472,7 @@ class HierarchyPanel final : public juce::Component {
    c.scope="LOCAL DRAFT";
    c.detail=!raw?"No matching normal Voice data. Import and assign a backed-up Sound.":
     shared?c.canCopy?"Shared Sound. Make an independent copy before editing.":"Shared Instrument. Make the track independent first.":
-    "Changes affect this local Sound. Audition separately on the SY85.";
+    "Project Sound. Browser selections preview temporarily on the SY85; Song unchanged.";
   }else if(c.live){
    c.scope="LIVE VOICE EDIT BUFFER";
    c.detail="Current verified Voice. Live parameter editing; no bank write.";
@@ -680,11 +680,21 @@ public:
   if(browserKind(view,draft.has_value())==BrowserKind::native)return {};
   return contextBrowser(view,draft.has_value(),fileBusy||auditionBusy,contextualBanks());
  }
+ std::optional<sy85::studio::GraphPreviewCandidate> projectPreviewCandidate()const{
+  if(!draft||fileBusy||auditionBusy)return {};
+  return sy85::studio::graphPreviewCandidate(view);
+ }
+ juce::String previewProjectSelection(){
+  if(!onProjectPreview)return "Hardware preview unavailable.";
+  if(auto p=projectPreviewCandidate())return onProjectPreview(*p);
+  return "Preview unavailable: exact patch data or matching Performance Voices required.";
+ }
  juce::String chooseBrowser(const sy85::studio::BrowserContext& displayed,const sy85::studio::BrowserChoice& choice){
   using namespace sy85::studio;
   if(fileBusy||auditionBusy)return "Please wait for the current operation.";
   const auto now=browserContext();
   if(now!=displayed||std::find(now.choices.begin(),now.choices.end(),choice)==now.choices.end())return "Selection changed; choose again.";
+  if(choice.current)return draft?previewProjectSelection():juce::String("Already selected.");
   const auto& banks=contextualBanks();
   if(choice.bank>=0&&size_t(choice.bank)>=banks.size())return "Bank no longer available.";
   const auto* bank=choice.bank<0?nullptr:&banks[size_t(choice.bank)];
@@ -695,13 +705,9 @@ public:
   }else if(!draft->chooseBrowser(view.selection(),choice,bank,draft->generation()))return juce::String(draft->message());
   if(view.project().active!=draft->project().active){view=HierarchyView(draft->project());selectDefaultInspector();} 
   finishEdit(true);
-  // Only the existing verified temporary Voice audition is permitted.
-  // A Song/Performance is not replaced by a misleading single-Voice preview.
-  if(automaticPreview&&automaticPreview()&&canAuditionNow()&&!view.tracks()&&!performanceInstrument(view)){
-   HierarchyView preview(view.project(),view.selection());preview.focus(Focus::sound);
-   if(auto candidate=voiceAuditionCandidate(preview);!candidate.empty())onAudition(std::move(candidate));
-  }
-  return "Assigned in local draft. No stored bank write.";
+  if(automaticPreview&&automaticPreview()&&now.kind!=BrowserKind::arrangements)
+   return "Assigned in project. "+previewProjectSelection();
+  return "Assigned in project. No stored bank write.";
  }
  void browserImport(){chooseSyx();}
  void browserSave(){saveDraft();}
@@ -712,6 +718,7 @@ public:
  }
  std::function<void(const Project&,bool)> onDraftChanged;
  std::function<void(sy85::studio::Bytes)> onAudition;
+ std::function<juce::String(const sy85::studio::GraphPreviewCandidate&)> onProjectPreview;
  std::function<bool()> automaticPreview;
  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&)> onSoundPreview;
  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int,int)> onPerformancePreview;

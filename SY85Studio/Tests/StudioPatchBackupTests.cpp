@@ -223,6 +223,60 @@ int main(int argc,char** argv){
    if(failure==6)assert(session.restored());
   }
  }
+ // Project preview auditions the modified exact edit buffer, not its
+ // stored address. Full PF preview checks every enabled Voice first.
+ {
+  using P=GraphEditSession::Phase;
+  auto ss=frame("SS",68,0,0);ss[37]=mu[31];m::checksum(ss);
+  auto changed=sy85::waves::stage(voice,12);
+  auto candidate=sy85::editVoice(changed,changed[211]);
+  auto pf=pfLive;pf[pf::layerOffset(1)+2]=0;m::checksum(pf);
+  auto invalidPerf=GraphPreviewCandidate{pfLive,{voice,voice}};
+  assert(!validGraphPreview(invalidPerf));
+  for(bool perf:{false,true})for(int failure=0;failure<4;++failure){
+   if(!perf&&failure==1)continue;
+   GraphPreviewCandidate selected{perf?pf:candidate,perf?std::vector<Bytes>{voice}:std::vector<Bytes>{}};
+   assert(validGraphPreview(selected));
+   GraphEditSession session;assert(session.beginPreview(selected,mu,100)&&session.previewOnly());
+   auto original=perf?pfLive:live;
+   Bytes physical=original;
+   int backups=0,writes=0,notes=0;bool played=false;int reads=0;
+   auto send=[&](const Bytes& b){
+    assert(sy85::allowedBridgeTx(b));
+    if(b.size()==239||b.size()==pf::wireSize){assert(b[30]==127&&b[31]==0&&backups==1);physical=b;++writes;}
+    if(b==dep::storedRequest({dep::Kind::voice,0,0}))++reads;
+    return true;
+   };
+   for(uint64_t now=100;now<30000&&session.active();now+=100){
+    session.tick(now,true,true,send,[&](const Bytes& raw){assert(raw==original);++backups;return failure!=2;},
+     [](const Bytes&){assert(false);return false;});
+    switch(session.phase()){
+     case P::preSetupReply:assert(session.receive(ss,now));break;
+     case P::preMixerReply:assert(session.receive(mu,now));break;
+     case P::dependencyReply:assert(session.receive(failure==1?changed:voice,now));break;
+     case P::captureReply:assert(session.receive(original,now));break;
+     case P::stageReply:assert(physical==selected.buffer);assert(session.receive(failure==3?original:physical,now));break;
+     case P::live:if(session.editing()&&!played){
+      assert(session.desired()==selected.buffer&&physical==selected.buffer);
+      assert(!session.beginGesture(physical)&&!session.voice(soundParameterIndex(139),47)&&!session.perf({-1,0},70)&&!session.canHistory(false));
+      if(!perf)assert(sy85::waves::reference(physical).number==12);
+      ++notes;played=true;assert(session.close(now));
+     }break;
+     case P::closeReply:assert(session.receive(physical,now));break;
+     case P::restoreReply:assert(physical==original&&session.receive(physical,now));break;
+     case P::postSetupReply:assert(session.receive(ss,now));break;
+     case P::postMixerReply:assert(session.receive(mu,now));break;
+     default:break;
+    }
+   }
+   assert(!session.active()&&session.verified()==(failure==0));
+   if(failure==0)assert(backups==1&&writes==2&&notes==1&&session.restored()&&physical==original);
+   if(failure==1)assert(reads==1&&session.dependencyMismatch()&&!session.switched()&&!writes&&!backups);
+   if(failure==2)assert(!writes&&!notes);
+   if(failure==3)assert(writes==1&&!notes&&!session.restored());
+   if(!perf)assert(reads==0);
+  }
+ }
  const dep::Slot voiceSlot{dep::Kind::voice,0,0},pfSlot{dep::Kind::performance,0,0};
  assert(dep::matchesStoredReply(voice,voiceSlot)&&dep::matchesStoredReply(pfStored,pfSlot));
  assert(!dep::matchesStoredReply(live,voiceSlot)&&!dep::addressedPatchFrame(live));

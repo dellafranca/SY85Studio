@@ -51,7 +51,7 @@ inline BrowserContext contextBrowser(const HierarchyView& view,bool draft,bool b
  out.kind=browserKind(view,draft);out.root=view.project().active;out.selection=view.selection();out.draft=draft;out.busy=busy;
  auto b=view.branch();
  const auto& graph=view.project().graph;
- out.notice="Select to assign in project. Hardware unchanged.";
+ out.notice="Select to assign in project. Select current again to preview; no bank write.";
  switch(out.kind){
  case BrowserKind::native:return out;
  case BrowserKind::arrangements:out.title="Arrangements";out.target=b.root;break;

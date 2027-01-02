@@ -54,7 +54,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.25";
+static constexpr char studioDisplayVersion[]="2.0-dev.26";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -1636,6 +1636,46 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  juce::MemoryBlock graphSessionState;
  juce::MidiOutput* graphSessionOutput=nullptr;
  juce::File graphSessionRecovery,graphSessionEditedCopy;
+ struct PendingProjectPreview {
+  sy85::studio::GraphPreviewCandidate candidate;
+  sy85::studio::HierarchySelection selection;
+  sy85::studio::Id root,target;
+  uint64_t epoch,due,expires;
+  juce::MemoryBlock state;
+ };
+ std::optional<PendingProjectPreview> pendingProjectPreview;
+ struct PendingNativeTrackPreview {
+  sy85::studio::TrackEditTicket ticket;
+  sy85::studio::Bytes expected;
+  int track;
+  uint64_t visit,expires;
+ };
+ std::optional<PendingNativeTrackPreview> pendingNativeTrackPreview;
+ bool queueNativeTrackPreview(sy85::studio::TrackEditTicket ticket,const sy85::studio::Bytes& raw,int track){
+  pendingNativeTrackPreview.reset();
+  if(track<0||track>=16||!sy85::multi::value(raw,track,sy85::multi::Field::enabled)||
+     !sy85::studio::performanceTicketMatches(graphTrackBinding(raw,false),ticket))return false;
+  if(graphTrackReady()&&playAudition(track+1,60,90))return true;
+  pendingNativeTrackPreview=PendingNativeTrackPreview{ticket,raw,track,dependencyWindow->storedReadVisit(),nowMs()+4500};
+  return true;
+ }
+ void tickNativeTrackPreview(){
+  if(!pendingNativeTrackPreview)return;
+  const auto& p=*pendingNativeTrackPreview;
+  if(!graphIsVisible()||!dependencyWindow->followingHardware()||dependencyWindow->storedReadVisit()!=p.visit||
+     !sy85::studio::performanceTicketMatches(graphTrackBinding(p.expected,false),p.ticket)){
+   pendingNativeTrackPreview.reset();return;
+  }
+  if(nowMs()>=p.expires){
+   dependencyWindow->soundNotice("Preview busy. Click Preview to retry.");
+   pendingNativeTrackPreview.reset();return;
+  }
+  if(graphTrackReady()&&playAudition(p.track+1,60,90))pendingNativeTrackPreview.reset();
+ }
+
+ uint64_t graphPreviewEnd=0;
+ int graphPreviewNote=60,graphPreviewVelocity=90;
+ bool graphPreviewNoteSent=false;
  bool graphSessionOpened=false;int graphSessionLayer=-1,graphSessionChannel=1;bool graphSessionRanges=false;
  bool graphSessionRoute()const{
   return processor.standalone()&&graphSessionEpoch==processor.midiEpoch()&&
@@ -1646,6 +1686,75 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
      processor.recallBusy()||processor.multiRecallOwned())return false;
   juce::MemoryBlock current;processor.getStateInformation(current);
   return current==graphSessionState;
+ }
+ // Draft assignments do not grant MIDI authority. Verify the separately
+ // confirmed native Song and mixer, then use only the temporary edit buffer.
+ bool projectPreviewRoute()const{
+  return processor.standalone()&&graphIsVisible()&&dependencyWindow->draftActive()&&
+   hasInput()&&hasOutput()&&!processor.isNative()&&processor.midiEpoch()==seenMidiEpoch&&
+   !processor.recallBusy()&&!processor.multiRecallOwned();
+ }
+ juce::String queueProjectPreview(const sy85::studio::GraphPreviewCandidate& candidate){
+  pendingProjectPreview.reset();pendingNativeTrackPreview.reset();
+  if(!projectPreviewRoute())return "Connect standalone MIDI to hear this project patch.";
+  if(showMulti&&(!multiLive.active()||!multiAuthority()))return "Receive the current Song to enable temporary previews.";
+  if(!showMulti&&(showPerformance||sy85::pf::capture(candidate.buffer)))
+   return "Preview this patch from a verified Song. No hardware change.";
+  if(!showMulti&&(!processor.hardwareLive()||dirty||slotUnconfirmed))return "Receive the current Voice to enable previews.";
+  if(!sy85::validPreview({hardwareBrowser.receiveChannel(),candidate.note,candidate.velocity}))return "Preview MIDI channel unavailable.";
+  const auto ctx=dependencyWindow->browserContext();const auto now=nowMs();
+  juce::MemoryBlock state;processor.getStateInformation(state);
+  pendingProjectPreview=PendingProjectPreview{candidate,ctx.selection,ctx.root,ctx.target,
+    processor.midiEpoch(),now+150,now+6500,std::move(state)};
+  return "Preview queued. Keep sequencer stopped; release any held notes.";
+ }
+ void tickProjectPreview(){
+  if(!pendingProjectPreview)return;
+  auto& p=*pendingProjectPreview;const auto now=nowMs();
+  auto cancel=[this](juce::String why){pendingProjectPreview.reset();contextBrowser.setNotice(why);append("Project preview | "+why);};
+  if(!projectPreviewRoute()||p.epoch!=processor.midiEpoch()){
+   cancel("Preview cancelled: connection or graph changed.");return;
+  }
+  const auto ctx=dependencyWindow->browserContext();juce::MemoryBlock state;processor.getStateInformation(state);
+  if(ctx.root!=p.root||ctx.target!=p.target||ctx.selection!=p.selection||
+     dependencyWindow->projectPreviewCandidate()!=std::optional<sy85::studio::GraphPreviewCandidate>(p.candidate)||state!=p.state){
+   cancel("Preview cancelled: selection or hardware snapshot changed.");return;
+  }
+  if(now>=p.expires){cancel("Preview busy. Select the current item again to retry.");return;}
+  if(now<p.due||libraryBusy()||slotUnconfirmed||graphSoundDrag||graphPerformanceDrag||graphTrackDrag||
+     pendingGraphPerformanceHistory||pendingGraphTrackHistory||processor.hasOutgoingMidi()||
+     processor.bridgeConnection().hasPendingUiCommands())return;
+  {juce::ScopedLock guard(lock);if(!received.isEmpty())return;}
+  // Never change modes underneath held notes; wait for their release.
+  const auto keys=processor.keyDisplay();
+  if(std::any_of(keys.keys.begin(),keys.keys.end(),[](bool down){return down;}))return;
+  if(!showMulti){
+   auto candidate=std::move(p.candidate);pendingProjectPreview.reset();
+   startWorkspaceAudition(std::move(candidate.buffer));return;
+  }
+  if(!multiLive.active()||!multiAuthority()){cancel("Preview requires a verified current Song.");return;}
+  auto m=processor.readMulti();
+  if(now<multiQuarantine||now<storedReadAfter||!m.active||!sy85::multi::valid(m.raw)||m.raw[31]!=multiSong||
+     !multiLive.settled(m.raw))return;
+  // Normal timer has processed input first. Recheck its queue immediately
+  // before ownership, including MIDI brought in by the managed audio thread.
+  if(processor.managedMidi()){
+   juce::MidiBuffer incoming;processor.drainSysEx(incoming);
+   for(const auto meta:incoming)handleIncomingMidiMessage(nullptr,meta.getMessage());
+  }
+  {juce::ScopedLock guard(lock);if(!received.isEmpty())return;}
+  if(!graphSession.beginPreview(p.candidate,m.raw,now)){cancel("Preview unavailable: unsupported patch data.");return;}
+  graphPreviewNote=p.candidate.note;graphPreviewVelocity=p.candidate.velocity;
+  graphPreviewEnd=0;graphPreviewNoteSent=false;
+  graphSessionEpoch=p.epoch;graphSessionState=std::move(state);graphSessionOutput=output.get();
+  graphSessionChannel=hardwareBrowser.receiveChannel();
+  pendingProjectPreview.reset();stopDirectPreview();processor.releaseTestNote();
+  graphSessionOpened=false;graphSessionRecovery=juce::File{};graphSessionEditedCopy=juce::File{};
+  processor.setGraphSessionRouting(true);startTimerHz(40);
+  dependencyWindow->auditioning(true,"PREVIEW | Checking current Song...");
+  patchStatus.setText("Temporary hardware preview",juce::dontSendNotification);
+  contextBrowser.setNotice("Verifying and auditioning selected patch...");
+  append("Project preview | Temporary edit buffer only; no stored bank write");
  }
  bool graphModeProbeReady(){
   return processor.standalone()&&graphIsVisible()&&showMulti&&nowMs()>=storedReadAfter&&graphBackupReady()&&graphTrackReady();
@@ -1691,7 +1800,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   return true;
  }
  void graphSessionRefreshUI(){
-  if(!dependencyWindow||!graphSessionOpened)return;
+  if(!dependencyWindow||!graphSessionOpened||graphSession.previewOnly())return;
   dependencyWindow->sessionEditor().update(graphSession.desired(),graphSession.editing(),graphSession.closing(),
    graphSession.canHistory(false),graphSession.canHistory(true));
  }
@@ -1707,13 +1816,17 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
  void finishGraphSession(){
   const bool verified=graphSession.verified()&&graphSessionAuthority();
+  const bool preview=graphSession.previewOnly();
+  // A matching mixer was just read and no mode change/write took place.
+  const bool declined=preview&&graphSession.dependencyMismatch()&&!graphSession.switched()&&graphSessionAuthority();
   if(graphSessionRoute())stopDirectPreview();else directPreview={};
   processor.releaseTestNote();
   processor.setGraphSessionRouting(false);startTimerHz(10);
-  if(!verified&&graphSessionRoute()){processor.clearOutgoingMidi();graphSessionReleaseKey();}
-  auto message=juce::String("Live session | ")+graphSession.reason();
+  if(!verified&&!declined&&graphSessionRoute()){processor.clearOutgoingMidi();graphSessionReleaseKey();}
+  auto message=juce::String(preview?"Preview | ":"Live session | ")+graphSession.reason();
+  if(preview&&verified)message=graphPreviewNoteSent?"Preview complete - Song restored and verified.":"Song restored; preview note unavailable.";
   append(message);
-  if(!verified){
+  if(!verified&&!declined){
    disconnectMulti();multiQuarantine=nowMs()+3000;
    if(graphSessionRecovery!=juce::File{})message+=". Original recovery: "+graphSessionRecovery.getFullPathName();
    if(graphSessionEditedCopy!=juce::File{})message+=". Edited copy: "+graphSessionEditedCopy.getFullPathName();
@@ -1728,7 +1841,11 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   if(dependencyWindow){dependencyWindow->showSession(false);dependencyWindow->auditioning(false,message);}
   graphSessionEpoch=0;graphSessionOutput=nullptr;graphSessionState.reset();graphSessionOpened=false;
   refreshMulti();refreshGraphSnapshot(true);updateGraphRead();
-  if(!verified){
+  if(preview){
+   contextBrowser.setNotice(message);
+   patchStatus.setText("Project editing | Preview only",juce::dontSendNotification);
+  }
+  if(!verified&&!declined){
    auto report=juce::String(graphSession.readbackReport());
    if(report.isNotEmpty()){
     report+="\n"+message;
@@ -1786,6 +1903,18 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    },[this](const auto& b){return graphSessionSave(b,false);},
      [this](const auto& b){return graphSessionSave(b,true);});
   if(!graphSession.active()){finishGraphSession();return;}
+  if(graphSession.previewOnly()){
+   if(graphSession.editing()&&!graphSessionOpened){
+    graphSessionOpened=true;
+    graphPreviewNoteSent=graphSessionAuthority()&&playAudition(graphSessionChannel,graphPreviewNote,graphPreviewVelocity);
+    graphPreviewEnd=nowMs()+1100;
+    dependencyWindow->auditioning(true,"PREVIEW | Playing selected project patch...");
+   }
+   if(graphSession.editing()&&graphSessionOpened&&nowMs()>=graphPreviewEnd){
+    graphSessionReturn();dependencyWindow->auditioning(true,"PREVIEW | Restoring original Song...");
+   }
+   return;
+  }
   if(graphSession.editing()&&!graphSessionOpened){
    graphSessionOpened=true;
    const auto name=juce::String(sy85::studio::dep::patchName(graphSession.target().stored)).trim();
@@ -1847,6 +1976,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   append("Asset audition | "+juce::String(workspaceAudition.reason()));
   if(workspaceRecovery!=juce::File{})append("Audition recovery backup: "+workspaceRecovery.getFullPathName());
   if(dependencyWindow)dependencyWindow->auditioning(false,message);
+  if(graphIsVisible()&&dependencyWindow->draftActive())contextBrowser.setNotice(message);
   workspaceAuditionEpoch=0;workspaceAuditionOutput=nullptr;loadParameter();refreshLibrary();
  }
  void cancelWorkspaceAudition(const char* why){
@@ -3561,9 +3691,10 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    for(auto& s:copy)append(s);
    for(auto& m:frames){if(consumeInfo(m))continue;if(m.isSysEx()){const auto raw=std::span<const uint8_t>(m.getRawData(),size_t(m.getRawDataSize()));if(!consumeStoredPatchReply(raw))receiveMulti(raw);}else if(multiLive.active()||multiDeadline||songCatalog.active()||songModeSequence.busy()||pendingBrowseSong>=0||setupProbeDeadline){disconnectMulti();multiPanel.notify("External bank/program selection | Read cancelled; select matching Song and receive again");}}
    bridgeStatus.setText(hasInput()&&hasOutput()?"MIDI connected | Multi":"MIDI unavailable | Multi",juce::dontSendNotification);
-   patchStatus.setText(multiLive.active()?"Live Multi editing":"Local Multi mixer",juce::dontSendNotification);
-   patchStatus.setColour(juce::Label::textColourId,multiLive.active()?StudioLook::ready():StudioLook::accent());
-   tickSongOperations();tickMulti();return;
+   const bool draft=graphIsVisible()&&dependencyWindow->draftActive();
+   patchStatus.setText(draft?"Project editing | Preview only":multiLive.active()?"Live Multi editing":"Local Multi mixer",juce::dontSendNotification);
+   patchStatus.setColour(juce::Label::textColourId,!draft&&multiLive.active()?StudioLook::ready():StudioLook::accent());
+   tickSongOperations();tickMulti();tickNativeTrackPreview();tickProjectPreview();return;
   }
   if(processor.managedMidi())bridgeStatus.setText(processor.hardwareLive()?"Settings MIDI | Live editing":"MIDI via Audio/MIDI Settings",juce::dontSendNotification);
   if(processor.usesDirectPorts())bridgeStatus.setText(hasInput()&&hasOutput()?(processor.hardwareLive()?"Direct MIDI | Live editing":"Direct MIDI | Connected"):"Direct MIDI | Select ports in diagnostics",juce::dontSendNotification);
@@ -3739,7 +3870,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     return true;
    });
   }
-  serviceGraphPerformanceHistory();flushDirectEdit();serviceGraphSoundDrag();refreshWaveBrowser();refreshLibrary();refreshPerformance();tickBrowserPreview();
+  serviceGraphPerformanceHistory();flushDirectEdit();serviceGraphSoundDrag();refreshWaveBrowser();refreshLibrary();refreshPerformance();tickBrowserPreview();tickProjectPreview();
   if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();
  }
  void updateRoutingControls(){
@@ -3782,8 +3913,9 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   modeStatus.setText("NATIVE AUDITION",juce::dontSendNotification);
   modeStatus.setVisible(native);
   const bool live=showPerformance?processor.readPerformance().live:processor.hardwareLive();
-  patchStatus.setText(native?"Dry sample audition":processor.recallBusy()?"Verifying patch...":slotUnconfirmed?(slotReadDue||voiceDeadline||performanceDeadline?"Awaiting verified readback":"Not synced - Tools"):live?"Live editing":"Local edits | Tools",juce::dontSendNotification);
-  patchStatus.setColour(juce::Label::textColourId,live?StudioLook::ready():StudioLook::accent());
+  const bool draft=graphIsVisible()&&dependencyWindow->draftActive();
+  patchStatus.setText(draft?"Project editing | Preview only":native?"Dry sample audition":processor.recallBusy()?"Verifying patch...":slotUnconfirmed?(slotReadDue||voiceDeadline||performanceDeadline?"Awaiting verified readback":"Not synced - Tools"):live?"Live editing":"Local edits | Tools",juce::dontSendNotification);
+  patchStatus.setColour(juce::Label::textColourId,live&&!draft?StudioLook::ready():StudioLook::accent());
   modeStatus.setColour(juce::Label::textColourId,native?StudioLook::accent():StudioLook::ready());
   modeStatus.setColour(juce::Label::backgroundColourId,native?StudioLook::selected():StudioLook::greenPanel());
   if(auditionStop.isVisible()!=native){auditionStop.setVisible(native);resized();}
@@ -4004,6 +4136,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  voiceEditorButton.setVisible(false);performanceButton.setVisible(false);multiButton.setVisible(false);
  dependencyWindow=std::make_unique<DependencyWorkspace>();
  dependencyWindow->setBrowserChanged([this]{syncContextBrowser();});
+ dependencyWindow->setProjectPreview([this](const auto& candidate){return queueProjectPreview(candidate);});
  contextBrowser.onChoose=[this](const auto& ctx,const auto& choice){if(dependencyWindow&&showGraphWorkspace&&!showLibrary&&!showSamples&&!graphSession.active()){
    auto message=dependencyWindow->chooseBrowser(ctx,choice);syncContextBrowser();contextBrowser.setNotice(message);
  }};
@@ -4056,8 +4189,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   },
   [this](auto ticket,const auto& raw,int track){
    collectGraphSoundInput();
-   return track>=0&&track<16&&sy85::studio::performanceTicketMatches(graphTrackBinding(raw),ticket)&&
-    sy85::multi::value(raw,track,sy85::multi::Field::enabled)&&playAudition(track+1,60,90);
+   return queueNativeTrackPreview(ticket,raw,track);
   },
   [this](auto ticket,const auto& raw,int layer,int low,int high){return graphPerformanceKeyRange(ticket,raw,layer,low,high);});
  dependencyWindow->setModeProbe([this](bool instrument){startGraphModeProbe(instrument);},[this]{return graphModeProbeReady();});

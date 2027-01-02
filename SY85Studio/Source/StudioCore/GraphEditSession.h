@@ -1,5 +1,6 @@
 #pragma once
 #include "GraphStoredPatch.h"
+#include "VoiceAudition.h"
 #include "../VoiceReadback.h"
 #include "../SongSetupProbe.h"
 #include <deque>
@@ -29,9 +30,75 @@ inline std::optional<GraphEditTarget> graphEditTarget(const HierarchyView& view,
  }
  return result;
 }
+// The preview is a temporary edit-buffer audition, never deployment of a
+// Song. A Performance may refer only to exact, addressed internal Voices
+// whose bytes will be read and compared BEFORE switching hardware modes.
+struct GraphPreviewCandidate {
+ Bytes buffer;
+ std::vector<Bytes> dependencies;
+ int note=60,velocity=90;
+ bool operator==(const GraphPreviewCandidate&)const=default;
+};
+inline bool validGraphPreview(const GraphPreviewCandidate& p){
+ if(p.note<0||p.note>127||p.velocity<1||p.velocity>127)return false;
+ const auto& b=p.buffer;
+ if(sy85::validSessionVoice(b)&&b[2]==0&&b[30]==127&&b[31]==0){
+  auto w=waves::reference(b);
+  return p.dependencies.empty()&&w.preset()&&(w.bankFlags&~4)==0&&w.number>=1&&w.number<=244;
+ }
+ if(!pf::capture(b)||!pf::layout(b)||p.dependencies.empty()||p.dependencies.size()>4)return false;
+ using F=pf::Field;
+ size_t index=0;bool playable=false;
+ for(int l=0;l<4;++l)if(pf::value(b,l,F::enabled)){
+  if(!pf::internalBank(b,l)||index>=p.dependencies.size())return false;
+  const dep::Slot slot{dep::Kind::voice,pf::value(b,l,F::bank)-1,pf::value(b,l,F::program)};
+  const auto& v=p.dependencies[index++];
+  if(!dep::matchesStoredReply(v,slot)||!sy85::validSessionVoice(v))return false;
+  auto w=waves::reference(v);
+  if(!w.preset()||(w.bankFlags&~4)!=0||w.number<1||w.number>244)return false;
+  playable|=p.note>=pf::value(b,l,F::noteLow)&&p.note<=pf::value(b,l,F::noteHigh)&&
+            p.velocity>=pf::value(b,l,F::velLow)&&p.velocity<=pf::value(b,l,F::velHigh);
+ }
+ return playable&&index==p.dependencies.size();
+}
+inline std::optional<GraphPreviewCandidate> graphPreviewCandidate(const HierarchyView& view){
+ const auto f=view.selection().focus;auto b=view.branch();
+ const bool instrument=f==Focus::track||f==Focus::instrument||(f==Focus::root&&!view.tracks());
+ if(!instrument&&f!=Focus::layer&&f!=Focus::sound)return {};
+ GraphPreviewCandidate p;
+ if(instrument)if(auto* raw=performanceMixSource(view.project().graph,b.instrument)){
+  if(raw->at(2)!=0||!view.layers())return {};
+  p.buffer=pf::editBuffer(*raw);
+  using F=pf::Field;
+  for(int l=0;l<4;++l){
+   const auto& layer=view.layers()->layers[l];
+   if(layer.enabled!=bool(pf::value(*raw,l,F::enabled)))return {};
+   if(!layer.enabled)continue;
+   if(!pf::internalBank(*raw,l)||layer.low!=pf::value(*raw,l,F::noteLow)||layer.high!=pf::value(*raw,l,F::noteHigh)||
+      layer.velocityLow!=pf::value(*raw,l,F::velLow)||layer.velocityHigh!=pf::value(*raw,l,F::velHigh))return {};
+   HierarchyView child(view.project(),view.selection());child.selectLayer(l);child.focus(Focus::sound);
+   if(voiceAuditionCandidate(child).empty())return {};
+   const auto* v=soundParameterSource(view.project().graph,layer.sound);if(!v)return {};
+   if(p.dependencies.empty()){
+    p.note=std::clamp(60,int(layer.low),int(layer.high));
+    p.velocity=std::clamp(90,int(layer.velocityLow),int(layer.velocityHigh));
+   }
+   p.dependencies.push_back(*v);
+  }
+  return validGraphPreview(p)?std::optional<GraphPreviewCandidate>(p):std::nullopt;
+ }
+ HierarchyView child(view.project(),view.selection());
+ if(instrument){
+  if(!view.layers()||!view.layers()->layers[0].enabled||
+     std::any_of(view.layers()->layers.begin()+1,view.layers()->layers.end(),[](const auto& layer){return layer.enabled;}))return {};
+  child.selectLayer(0);
+ }
+ child.focus(Focus::sound);p.buffer=voiceAuditionCandidate(child);
+ return validGraphPreview(p)?std::optional<GraphPreviewCandidate>(p):std::nullopt;
+}
 class GraphEditSession {
 public:
- enum class Phase {idle,preSetup,preSetupReply,preMixer,preMixerReply,parentRead,parentReply,targetRead,targetReply,
+ enum class Phase {idle,preSetup,preSetupReply,preMixer,preMixerReply,parentRead,parentReply,targetRead,targetReply,dependencyRead,dependencyReply,
   modePress,modeRelease,capture,captureReply,exitPress,exitRelease,stage,stageRead,stageReply,live,
   closeRead,closeReply,restore,restoreRead,restoreReply,songPress,songRelease,postSetup,postSetupReply,postMixer,postMixerReply,done,failed};
 private:
@@ -52,6 +119,8 @@ private:
  uint64_t due=0,deadline=0;
  bool closing_=false,switched_=false,written_=false,restored_=false,dragging_=false;
  int held_=0;
+ bool previewOnly_=false,dependencyMismatch_=false;
+ std::vector<Bytes> dependencies_;size_t dependencyIndex_=0;
  const char* reason_="";
  void next(Phase p,uint64_t now,uint64_t delay=0){phase_=p;due=now+delay;deadline=due+3000;}
  void exitThen(Phase p,uint64_t now){afterExit=p;next(Phase::exitPress,now,200);}
@@ -67,7 +136,7 @@ private:
  }
  static bool equal(std::span<const uint8_t> a,std::span<const uint8_t> b){return std::ranges::equal(a,b);}
  bool setDesired(std::optional<Bytes> b){
-  if(!editing()||!b)return false;auto old=desired_;desired_=std::move(*b);if(!dragging_)record(old);return true;
+  if(previewOnly_||!editing()||!b)return false;auto old=desired_;desired_=std::move(*b);if(!dragging_)record(old);return true;
  }
  // Determine a single safe delta; reject any unrepresented changes first.
  std::optional<std::pair<Bytes,Bytes>> delta()const{
@@ -100,6 +169,8 @@ private:
   return true;
  }
 public:
+ bool previewOnly()const{return previewOnly_;}
+ bool dependencyMismatch()const{return dependencyMismatch_;}
  bool active()const{return phase_!=Phase::idle&&phase_!=Phase::done&&phase_!=Phase::failed;}
  bool editing()const{return phase_==Phase::live&&!closing_;}
  bool performance()const{return target_.slot.kind==dep::Kind::performance;}
@@ -117,7 +188,7 @@ public:
   if(mismatches_.empty())return {};
   std::ostringstream out;
   out<<"SY85 Studio graph session readback | "<<(performance()?"Performance":"Voice")
-     <<" | "<<dep::slotName(target_.slot)<<" | "<<dep::patchName(target_.stored)
+     <<" | "<<(previewOnly_?"Project preview":dep::slotName(target_.slot))<<" | "<<dep::patchName(target_.stored)
      <<"\nResult: "<<reason_<<"\nClose read-only retries: "<<closeRetries_<<"\n";
   auto hex=[&](const Bytes& b){
    for(auto v:b)out<<std::hex<<std::uppercase<<std::setw(2)<<std::setfill('0')<<unsigned(v)<<' ';
@@ -146,14 +217,28 @@ public:
    auto p=dep::address(target.parent);
    if(!p||p->kind!=dep::Kind::performance||target.slot.kind!=dep::Kind::voice||!dep::matchesStoredReply(target.parent,*p))return false;
   }
-  target_=std::move(target);mixer_.assign(mixer.begin(),mixer.end());
+  target_=std::move(target);
+  previewOnly_=dependencyMismatch_=false;dependencies_.clear();dependencyIndex_=0;
   candidate_=performance()?pf::editBuffer(target_.stored):editVoice(target_.stored,target_.stored[211]);
+  return reset(mixer,now);
+ }
+ bool beginPreview(const GraphPreviewCandidate& p,std::span<const uint8_t> mixer,uint64_t now){
+  if(active()||!multi::valid(mixer)||mixer[2]!=0||!validGraphPreview(p))return false;
+  target_={{pf::capture(p.buffer)?dep::Kind::performance:dep::Kind::voice,0,0},p.buffer,{}};
+  candidate_=p.buffer;dependencies_=p.dependencies;dependencyIndex_=0;
+  previewOnly_=true;dependencyMismatch_=false;
+  return reset(mixer,now);
+ }
+private:
+ bool reset(std::span<const uint8_t> mixer,uint64_t now){
+  mixer_.assign(mixer.begin(),mixer.end());
   original_.clear();desired_.clear();shadow_.clear();gesture_.clear();history_.clear();echoes_.clear();mismatches_.clear();closeRetries_=0;cursor_=0;
   closing_=switched_=written_=restored_=dragging_=false;held_=0;reason_="";next(Phase::preSetup,now);return true;
  }
+public:
  void fail(const char* reason){if(active()){phase_=Phase::failed;reason_=reason;}}
  bool beginGesture(std::span<const uint8_t> expected){
-  if(!editing()||dragging_||!equal(expected,desired_))return false;gesture_=desired_;dragging_=true;return true;
+  if(previewOnly_||!editing()||dragging_||!equal(expected,desired_))return false;gesture_=desired_;dragging_=true;return true;
  }
  void endGesture(){if(dragging_){dragging_=false;record(gesture_);gesture_.clear();}}
  bool voice(int index,int value){return !performance()&&editing()&&setDesired(soundParameterEdit(desired_,index,value));}
@@ -165,7 +250,7 @@ public:
  bool keyRange(int layer,int low,int high){
   return performance()&&editing()&&setDesired(performanceKeyRangeEdit(desired_,layer,low,high));
  }
- bool canHistory(bool redo)const{return editing()&&!dragging_&&(redo?cursor_+1<history_.size():cursor_>0);}
+ bool canHistory(bool redo)const{return !previewOnly_&&editing()&&!dragging_&&(redo?cursor_+1<history_.size():cursor_>0);}
  bool history(bool redo){if(!canHistory(redo))return false;if(redo)++cursor_;else --cursor_;desired_=history_[cursor_];return true;}
  bool close(uint64_t now){if(!editing())return false;endGesture();closing_=true;deadline=now+5000;return true;}
  bool echo(std::span<const uint8_t> b,uint64_t now)const{
@@ -184,6 +269,7 @@ public:
    case Phase::preMixer:step(multi::request(mixer_[31]),Phase::preMixerReply);break;
    case Phase::parentRead:step(dep::storedRequest(*dep::address(target_.parent)),Phase::parentReply);break;
    case Phase::targetRead:step(dep::storedRequest(target_.slot),Phase::targetReply);break;
+   case Phase::dependencyRead:step(dep::storedRequest(*dep::address(dependencies_[dependencyIndex_])),Phase::dependencyReply);break;
    case Phase::modePress:if(step(remotePatchMode(performance(),true),Phase::modeRelease,100)){held_=performance()?11:12;switched_=true;}break;
    case Phase::modeRelease:if(step(remotePatchMode(performance(),false),Phase::capture,500))held_=0;break;
    case Phase::capture:step(bufferRequest(),Phase::captureReply);break;
@@ -224,8 +310,15 @@ public:
   }
   if((phase_==Phase::preMixerReply||phase_==Phase::postMixerReply)&&kind('M','U')){
    if(!multi::matches(raw,mixer_[31],deadline,now)||!equal(raw,mixer_))fail("Song mixer changed; no mixer restoration write attempted");
-   else if(phase_==Phase::preMixerReply)next(target_.parent.empty()?Phase::targetRead:Phase::parentRead,now,200);
+   else if(phase_==Phase::preMixerReply)next(previewOnly_?(dependencies_.empty()?Phase::modePress:Phase::dependencyRead):
+    (target_.parent.empty()?Phase::targetRead:Phase::parentRead),now,200);
    else{phase_=Phase::done;reason_="Original edit buffer, Song number and mixer verified";}
+   return true;
+  }
+  if(phase_==Phase::dependencyReply&&kind('V','C')){
+   if(!equal(raw,dependencies_[dependencyIndex_])){
+    dependencyMismatch_=true;fail("Performance preview unavailable: an enabled Voice differs from the stored patch");
+   }else next(++dependencyIndex_==dependencies_.size()?Phase::modePress:Phase::dependencyRead,now,200);
    return true;
   }
   if(phase_==Phase::parentReply&&kind('P','F')){
