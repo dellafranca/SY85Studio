@@ -26,6 +26,24 @@ int main(int argc,char** argv){
  clock.tick(550,emit);assert(emits.size()==2&&emits[1][0]==2&&emits[1][2]==0);
  clock.start({16,61,1},600,emit);clock.start({1,62,127},610,emit);
  assert(emits.size()==5&&emits[3][0]==16&&emits[3][2]==0);clock.stop(emit);assert(emits.size()==6&&emits.back()[2]==0);
+ // Auto-preview is explicitly requested by a browser click. It waits for
+ // confirmation and a settled route, is one-shot, and cannot play stale slots.
+ ProgramPreview preview;ProgramSelect a{false,0,8,1},b{true,1,3,2};
+ assert(!preview.take(1,100,true,true));
+ preview.begin(a,1,100);assert(!preview.take(1,101,true,true));
+ preview.verify(a,1,150);assert(!preview.take(1,151,true,false));
+ auto play=preview.take(1,200,true,true);assert(play&&ProgramPreview::same(*play,a));
+ assert(!preview.take(1,201,true,true));
+ preview.begin(a,1,300);preview.begin(b,1,310);preview.verify(a,1,320);
+ assert(!preview.take(1,321,true,true)); // old reply cannot audition the new patch
+ preview.begin(b,1,400);preview.verify(b,1,450);
+ assert(!preview.take(2,451,true,true)); // new connection
+ preview.begin(a,2,500);preview.verify(a,2,550);
+ assert(!preview.take(2,551,false,true)); // graph/mode/channel/patch changed
+ preview.begin(a,2,600);preview.verify(a,2,650);
+ assert(!preview.take(2,5600,true,true)); // bounded even if busy
+ preview.begin(a,2,6000);preview.cancel();preview.verify(a,2,6100);
+ assert(!preview.take(2,6101,true,true)); // opt out or another navigation action
  // Held notes on multiple channels, zero-velocity release, short-note pulse, all notes off.
  KeyActivity keys;
  auto key=[&](uint8_t st,uint8_t n,uint8_t vel){std::array<uint8_t,3> b{st,n,vel};keys.observe(b);};

@@ -140,3 +140,21 @@ The old hardware editors remain available during feature migration.
 Next parity work includes graphical filter/amp/pitch envelopes, fuller
 effects editing and routing, mute/solo and richer browser audition,
 waveform/sample tooling, and explicit assignment/commit workflows.
+
+## Studio 2.0-dev.24 — automatic preview
+
+Preview defaults to on. Explicit clicks on a live enabled Track or the
+verified current Voice/Performance audition a short note exactly once.
+Selecting a Voice or Performance in the graph's always-visible Browser
+waits for the actual selected edit buffer and settled transport before
+auditioning; a superseded, expired or unverified selection stays silent.
+The first enabled Performance layer's note and velocity range determines
+the automatic note. Entering an explicitly requested temporary live edit
+session auditions the verified staged patch once, without a bank write.
+
+A graph navigation click never starts a temporary edit session. Archived,
+unassigned or offline sounds in the graph, disabled tracks, drafts, and
+passive refreshes (including startup, hardware follow, and undo/redo) stay
+silent. Manual Preview and the clickable keyboard remain available as
+before. Turn off **Tools > Advanced > Preferences > Automatic preview**
+for silent browsing; the preference is saved locally, not in patch data.

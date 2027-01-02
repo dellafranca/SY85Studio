@@ -229,9 +229,10 @@ public:
  GraphSessionPanel& sessionEditor(){return session;}
  void showSession(bool visible){if(!visible)session.suspend();sessionViewport.setVisible(visible);if(visible){resized();sessionViewport.setViewPosition(0,0);sessionViewport.toFront(true);session.grabKeyboardFocus();}}
  void updateKeys(const std::array<bool,128>& keys,const std::array<uint32_t,3>& events){panel.hierarchy.updateKeys(keys,events);}
+ void setAutomaticPreview(std::function<bool()> enabled){panel.hierarchy.automaticPreview=std::move(enabled);}
  void setGraphPreview(
   std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&)> sound,
-  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int)> performance,
+  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int,int)> performance,
   std::function<bool(sy85::studio::TrackEditTicket,const sy85::studio::Bytes&,int)> track,
   std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int,int,int)> range){
   panel.hierarchy.onSoundPreview=std::move(sound);panel.hierarchy.onPerformancePreview=std::move(performance);

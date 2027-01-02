@@ -290,10 +290,31 @@ class HierarchyPanel final : public juce::Component {
   card.setCard(tier,juce::String(shortName(view,id,std::move(fallback))),juce::String(detail),
    juce::String(view.caption(id,"No asset at this position")),selected,clickable,!id,false,false,grouped?juce::String(sy85::studio::presentation::style(tier).name):juce::String{});
  }
+ // Only explicit graph-card selections call this. Refresh, inspector tabs,
+ // snapshots, undo/redo, and draft navigation never generate notes.
+ void previewSelection(){
+  using namespace sy85::studio;
+  if(draft||fileBusy||auditionBusy||!automaticPreview||!automaticPreview())return;
+  const auto f=view.selection().focus;const auto b=view.branch();
+  if(f==Focus::track&&trackContext()&&trackTicket&&b.track&&b.track->enabled&&onTrackPreview){
+   if(auto* raw=trackMixSource(view.project().graph,b.root)){auto expected=*raw;onTrackPreview(*trackTicket,expected,view.selection().track);}
+  }else if((f==Focus::sound||f==Focus::instrument||f==Focus::layer)&&liveSoundGestureContext()&&onSoundPreview){
+   if(auto* raw=soundParameterSource(view.project().graph,b.sound)){auto expected=*raw;onSoundPreview(*soundTicket,expected);}
+  }else if(f==Focus::instrument&&performanceContext()&&performanceTicket&&onPerformancePreview){
+   if(auto* raw=performanceMixSource(view.project().graph,b.instrument)){
+    using F=sy85::pf::Field;
+    for(int l=0;l<4;++l)if(sy85::pf::value(*raw,l,F::enabled)){
+     auto expected=*raw;
+     onPerformancePreview(*performanceTicket,expected,std::clamp(60,sy85::pf::value(expected,l,F::noteLow),sy85::pf::value(expected,l,F::noteHigh)),
+      std::clamp(90,sy85::pf::value(expected,l,F::velLow),sy85::pf::value(expected,l,F::velHigh)));break;
+    }
+   }
+  }
+ }
  void focus(Focus f){
   if(fileBusy||auditionBusy)return;
   view.focus(f);selectDefaultInspector(true);refresh();
-  if(soundPopup)soundInspector.grabKeyboardFocus();
+  if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();
  }
  bool performanceContext()const{
   if(performanceLayer<-1||performanceLayer>=4||!sy85::studio::performanceInstrument(view))return false;
@@ -638,8 +659,9 @@ class HierarchyPanel final : public juce::Component {
 public:
  std::function<void(const Project&,bool)> onDraftChanged;
  std::function<void(sy85::studio::Bytes)> onAudition;
+ std::function<bool()> automaticPreview;
  std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&)> onSoundPreview;
- std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int)> onPerformancePreview;
+ std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int,int)> onPerformancePreview;
  std::function<bool(sy85::studio::PerformanceEditTicket,const sy85::studio::Bytes&,int,int,int)> onPerformanceKeyRange;
  std::function<bool(sy85::studio::TrackEditTicket,const sy85::studio::Bytes&,int)> onTrackPreview;
  void updateKeys(const std::array<bool,128>& keys,const std::array<uint32_t,3>& events){performanceInspector.updateKeys(keys,events);}
@@ -743,7 +765,7 @@ public:
   };
   trackInspector.onPreview=[this](const auto& raw,int track){
    if(!draft&&!fileBusy&&!auditionBusy&&trackContext()&&trackTicket&&mixerTrack==track&&onTrackPreview)
-    if(!onTrackPreview(*trackTicket,raw,track))trackInspector.notice("Preview unavailable; wait for live MIDI.");
+    {auto expected=raw;if(!onTrackPreview(*trackTicket,expected,track))trackInspector.notice("Preview unavailable; wait for live MIDI.");}
   };
   trackInspector.onBack=[this]{mixerTrack=-2;refresh();};
   trackInspector.onDraft=[this]{if(!draft&&!fileBusy)startDraft(view.project());};
@@ -763,7 +785,8 @@ public:
    }
   };
   performanceInspector.onPreview=[this](const auto& raw,int note){
-   return !draft&&!fileBusy&&!auditionBusy&&performanceContext()&&performanceTicket&&onPerformancePreview&&onPerformancePreview(*performanceTicket,raw,note);
+   if(draft||fileBusy||auditionBusy||!performanceContext()||!performanceTicket||!onPerformancePreview)return false;
+   auto expected=raw;return onPerformancePreview(*performanceTicket,expected,note,90);
   };
   performanceInspector.onBack=[this]{performanceLayer=-2;refresh();};
   performanceInspector.onDraft=[this]{if(!draft&&!fileBusy)startDraft(view.project());};
@@ -780,7 +803,7 @@ public:
    if(canModeProbe(false)&&modeProbeAction){modeProbeAction(false);return;}
    if(liveSoundGestureContext()&&onSoundPreview){
     const auto* raw=sy85::studio::soundParameterSource(view.project().graph,view.branch().sound);
-    if(raw&&!onSoundPreview(*soundTicket,*raw))soundInspector.notice("Preview unavailable; wait for live MIDI.");
+    if(raw){auto expected=*raw;if(!onSoundPreview(*soundTicket,expected))soundInspector.notice("Preview unavailable; wait for live MIDI.");}
     return;
    }
    if(!auditionBusy&&!fileBusy&&canAuditionNow()){auto raw=sy85::studio::voiceAuditionCandidate(view);if(!raw.empty())onAudition(std::move(raw));}
@@ -800,11 +823,11 @@ public:
   draftHeading.setText("Draft actions",juce::dontSendNotification);
   for(int i=0;i<int(tracks.size());++i){
    auto& t=tracks[i];t.setWantsKeyboardFocus(true);addAndMakeVisible(t);
-   t.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectTrack(i)){selectDefaultInspector(true);refresh();if(soundPopup)soundInspector.grabKeyboardFocus();}};
+   t.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectTrack(i)){selectDefaultInspector(true);refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
   }
   for(int i=0;i<int(layers.size());++i){
    auto& l=layers[i];l.setWantsKeyboardFocus(true);addAndMakeVisible(l);
-   l.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectLayer(i)){selectDefaultInspector(true);refresh();if(soundPopup)soundInspector.grabKeyboardFocus();}};
+   l.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectLayer(i)){selectDefaultInspector(true);refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
   }
   zones.onChange=[this]{if(view.selectZone(zones.getSelectedId()-1)){showSoundInspector=showWaveInspector=soundPopup=false;performanceLayer=-2;mixerTrack=-2;refresh();}};
   addAndMakeVisible(zones);

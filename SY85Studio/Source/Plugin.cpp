@@ -53,7 +53,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.23";
+static constexpr char studioDisplayVersion[]="2.0-dev.24";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -681,10 +681,20 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  juce::TextButton patchesButton{"Browser"};bool showSlots=true;
  uint64_t slotReadDue=0,seenMidiEpoch=0,readQuarantineUntil=0;bool slotRead=false,pendingPfLoad=false,slotUnconfirmed=false,hardwareRead=false;
  sy85::HardwareFollow hardwareFollow;
+ sy85::ProgramPreview browserPreview;bool automaticPreview=true;
+ static juce::File automaticPreviewFile(){return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
+  .getChildFile("SY85 Studio").getChildFile("automatic-preview.txt");}
+ void setAutomaticPreview(bool enabled){
+  automaticPreview=enabled;
+  if(!enabled){browserPreview.cancel();stopDirectPreview();processor.releaseTestNote();}
+  const auto file=automaticPreviewFile();
+  if(!file.getParentDirectory().createDirectory().wasOk()||!file.replaceWithText(enabled?"on":"off"))
+   append("Automatic preview | Preference could not be saved");
+ }
  sy85::DeferredBrowse deferredBrowse;sy85::pf::Bytes browseBase;uint64_t fxBulkUntil=0;
  juce::ToggleButton followSynth{"Follow synth"};
  sy85::pf::Bytes modeRestore;uint64_t modeRestoreEpoch=0;
- void cancelPatchLoad(){++graphPerformanceGeneration;history.clear();if(deferredBrowse.active())fxMaskUncertain=true;deferredBrowse.cancel();browseBase.clear();voiceEffects.cancelAutoApply();performancePanel.cancelEffectAutoApply();abortFxMonitor();voiceEffects.finishRead(false);performancePanel.finishEffectRead(false);modeRestore.clear();modeRestoreEpoch=0;slots.pending.reset();slotReadDue=0;slotRead=false;pendingPfLoad=false;hardwareRead=false;}
+ void cancelPatchLoad(){browserPreview.cancel();++graphPerformanceGeneration;history.clear();if(deferredBrowse.active())fxMaskUncertain=true;deferredBrowse.cancel();browseBase.clear();voiceEffects.cancelAutoApply();performancePanel.cancelEffectAutoApply();abortFxMonitor();voiceEffects.finishRead(false);performancePanel.finishEffectRead(false);modeRestore.clear();modeRestoreEpoch=0;slots.pending.reset();slotReadDue=0;slotRead=false;pendingPfLoad=false;hardwareRead=false;}
  juce::TextButton voiceEditorButton{"Voice"},performanceButton{"Performance"};bool showPerformance=false,performanceProbe=false;uint64_t performanceDeadline=0,seenPerformanceRecall=0;
  juce::TextButton libraryButton{"Librarian"};
  bool showLibrary=false;
@@ -880,6 +890,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   sidePanels.addItem(8,"Fixed centre - reserve side space",true,layout.reserveSides&&!layout.detachedSides);
   preferences.addSubMenu("Side panels",sidePanels);
   preferences.addItem(6,"Trace panel repaints",true,tracePanels);
+  preferences.addItem(13,"Automatic preview",true,automaticPreview);
   if(processor.standalone())preferences.addItem(10,"Startup sound",true,processor.startupSoundEnabled());
   advanced.addSubMenu("Preferences",preferences);
   menu.addSubMenu("Advanced",advanced);
@@ -917,6 +928,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     safe->hardwareBrowser.setMessage(on?"Automatic navigation enabled | Synth stopped; do not touch keys during readback":"Select matching Song number on synth");
     return;
    }
+   if(choice==13){safe->setAutomaticPreview(!safe->automaticPreview);return;}
    if(choice==6){safe->tracePanels=!safe->tracePanels;safe->traceUntil=0;return;}
    if(choice==10&&safe->processor.standalone()){
     const bool enabled=!safe->processor.startupSoundEnabled();
@@ -1778,6 +1790,17 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
    dependencyWindow->sessionEditor().open(graphSession.performance(),name,graphSession.desired(),graphSessionLayer,graphSessionRanges);
    dependencyWindow->auditioning(true,"LIVE SESSION | "+name+" | temporary buffer");
    dependencyWindow->showSession(true);
+   if(automaticPreview&&graphSessionAuthority()){
+    int note=60,vel=90;bool playable=!graphSession.performance();
+    if(graphSession.performance()){
+     const auto& raw=graphSession.desired();using F=sy85::pf::Field;
+     for(int l=0;l<4;++l)if(sy85::pf::value(raw,l,F::enabled)){
+      note=std::clamp(note,sy85::pf::value(raw,l,F::noteLow),sy85::pf::value(raw,l,F::noteHigh));
+      vel=std::clamp(vel,sy85::pf::value(raw,l,F::velLow),sy85::pf::value(raw,l,F::velHigh));playable=true;break;
+     }
+    }
+    if(playable)playAudition(graphSessionChannel,note,vel);
+   }
    append("Graph live session | Selected edit buffer verified");
   }
   graphSessionRefreshUI();
@@ -3351,7 +3374,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   return chooseEffectCommand(sy85::fx::routingPacket(performance,routing),performance,"FX routing selected");
  }
  bool browseHardwareProgram(sy85::ProgramSelect p){
-  if(!showPerformance||!monitor.active())return selectHardwareProgram(p);
+  if(!showPerformance||!monitor.active())return selectHardwareProgram(p,true);
   if(!p.performance||!p.valid()||editBusy()||!authorised()||processor.isNative())return false;
   const auto epoch=processor.midiEpoch();browseBase=processor.readPerformance().raw;
   bool restored=false;
@@ -3377,11 +3400,11 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   auto p=deferredBrowse.take();browseBase.clear();
   // Hold the same host/connection authority across queue clearing and selection.
   if(p&&!processor.withPatchAuthority(epoch,true,[&]{
-   if(selectHardwareProgram(*p))hardwareBrowser.followSelection(*p);
+   if(selectHardwareProgram(*p,true))hardwareBrowser.followSelection(*p);
   }))append("Deferred Performance selection cancelled | Host state changed");
  }
- bool selectHardwareProgram(sy85::ProgramSelect p){
-  stopDirectPreview();
+ bool selectHardwareProgram(sy85::ProgramSelect p,bool preview=false){
+  browserPreview.cancel();stopDirectPreview();processor.releaseTestNote();
   if(showMulti||libraryBusy()||!p.valid()||!hasInput()||!hasOutput())return false;
   history.clear();voiceEffects.resetCapture();performancePanel.resetEffectCapture();
   dirty=false;envelope.cancelDrag();processor.disarmAutomation(true);processor.resetPerformanceProof();processor.stopAudition();
@@ -3393,8 +3416,34 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
   else if(output){for(auto& m:sy85::programMessages(p))output->sendMessageNow(juce::MidiMessage(m.data(),int(m.size())));sent=true;}
   if(!sent){hardwareBrowser.setMessage("Unable to queue program selection");return false;}
   slots.begin(p,processor.midiEpoch());hardwareFollow.expectEcho(p,nowMs());slotRead=true;slotReadDue=nowMs()+350;setPerformanceView(p.performance);
+  if(preview&&automaticPreview&&graphIsVisible())browserPreview.begin(p,processor.midiEpoch(),nowMs());
   append("TX internal program selection | auto receive queued");
   refreshLibrary();return true;
+ }
+ void tickBrowserPreview(){
+  if(!browserPreview.target)return;
+  const auto target=*browserPreview.target;const auto epoch=processor.midiEpoch();
+  bool current=automaticPreview&&graphIsVisible()&&dependencyWindow&&dependencyWindow->followingHardware()&&!showMulti&&
+    target.performance==showPerformance&&target.channel==hardwareBrowser.receiveChannel()&&hasInput()&&hasOutput()&&
+    !processor.isNative()&&(browserPreview.confirmed?
+     slots.last[target.performance]&&sy85::ProgramPreview::same(*slots.last[target.performance],target)&&!slots.pending&&!slotUnconfirmed:
+     slots.pending&&sy85::ProgramPreview::same(*slots.pending,target));
+  bool ready=false;int note=60,vel=90;
+  if(current&&browserPreview.confirmed){
+   if(target.performance){
+    auto p=processor.readPerformance();current=p.raw==cleanPerformance;ready=current&&graphPerformanceReady();
+    if(ready){
+     using F=sy85::pf::Field;
+     ready=false;for(int l=0;l<4;++l)if(sy85::pf::value(p.raw,l,F::enabled)){
+      note=std::clamp(note,sy85::pf::value(p.raw,l,F::noteLow),sy85::pf::value(p.raw,l,F::noteHigh));
+      vel=std::clamp(vel,sy85::pf::value(p.raw,l,F::velLow),sy85::pf::value(p.raw,l,F::velHigh));ready=true;break;
+     }
+    }
+   }else{
+    juce::MemoryBlock currentVoice;processor.readVoice(currentVoice);current=currentVoice==cleanVoice;ready=current&&graphSoundReady();
+   }
+  }
+  if(auto p=browserPreview.take(epoch,nowMs(),current,ready))playAudition(p->channel,note,vel);
  }
  void followHardwareSelection(const sy85::HardwareSelection& event){
   if(voiceDeadline||performanceDeadline)readQuarantineUntil=std::max({readQuarantineUntil,voiceDeadline?voiceDeadline+100:0,performanceDeadline?performanceDeadline+100:0});
@@ -3578,7 +3627,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
        }
        if(!hardwareRead)scheduleExit(sy85::RemoteExitSequence::Trigger::performanceReceived);hardwareRead=false;
        if(slotRead&&!sy85::pf::layout({raw,size_t(m.getRawDataSize())})){cancelPatchLoad();slotUnconfirmed=true;processor.resetPerformanceProof();hardwareBrowser.setMessage("Unsupported layout | Selection unconfirmed");continue;}
-       if(slotRead&&sy85::pf::layout({raw,size_t(m.getRawDataSize())})&&slots.confirm(true,processor.midiEpoch())){fxMaskUncertain=false;processor.rememberSlot(*slots.last[1]);cleanPerformance.assign(raw,raw+m.getRawDataSize());slotRead=false;hardwareBrowser.setMessage("Received actual Performance: "+juce::String(f.name).trim()+" | Factory names are reference only");}
+       if(slotRead&&sy85::pf::layout({raw,size_t(m.getRawDataSize())})&&slots.confirm(true,processor.midiEpoch())){fxMaskUncertain=false;processor.rememberSlot(*slots.last[1]);browserPreview.verify(*slots.last[1],processor.midiEpoch(),nowMs());cleanPerformance.assign(raw,raw+m.getRawDataSize());slotRead=false;hardwareBrowser.setMessage("Received actual Performance: "+juce::String(f.name).trim()+" | Factory names are reference only");}
        if(performanceProbe){bool verified=processor.confirmPerformanceFormat({raw,size_t(m.getRawDataSize())});
         if(!modeRestore.empty()){
          if(verified&&modeRestoreEpoch==processor.midiEpoch()&&processor.readPerformance().raw==modeRestore){pendingPfLoad=true;append("Project Performance preserved | Applying verified edit buffer after EXIT");}
@@ -3636,7 +3685,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
       voice=latest;remember();dirty=false;originalVoice=voice;
       if(matched){
        voiceDeadline=0;slotUnconfirmed=false;
-       if(slotRead&&slots.confirm(false,processor.midiEpoch())){processor.rememberSlot(*slots.last[0]);cleanVoice=voice;slotRead=false;hardwareBrowser.setMessage("Received actual voice: "+juce::String(f.name).trim()+" | Live editing");}
+       if(slotRead&&slots.confirm(false,processor.midiEpoch())){processor.rememberSlot(*slots.last[0]);browserPreview.verify(*slots.last[0],processor.midiEpoch(),nowMs());cleanVoice=voice;slotRead=false;hardwareBrowser.setMessage("Received actual voice: "+juce::String(f.name).trim()+" | Live editing");}
        processor.markHardwareReady(hasInput()&&hasOutput());
        if(!hardwareRead)scheduleExit(sy85::RemoteExitSequence::Trigger::voiceReceived);hardwareRead=false;
       }
@@ -3688,7 +3737,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     return true;
    });
   }
-  serviceGraphPerformanceHistory();flushDirectEdit();serviceGraphSoundDrag();refreshWaveBrowser();refreshLibrary();refreshPerformance();
+  serviceGraphPerformanceHistory();flushDirectEdit();serviceGraphSoundDrag();refreshWaveBrowser();refreshLibrary();refreshPerformance();tickBrowserPreview();
   if(showLog&&!logPaused&&logNeedsRebuild)rebuildLog();
  }
  void updateRoutingControls(){
@@ -3743,6 +3792,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
  }
 public:
  Editor(Processor& p):AudioProcessorEditor(p),processor(p),librarian(p.library()){setLookAndFeel(&look);
+ if(const auto file=automaticPreviewFile();file.existsAsFile())automaticPreview=file.loadFileAsString().trim()!="off";
  // The chassis covers every pixel. Retain the stable instrument surfaces
  // independently of the outer peer, whose backing size changes on toggles.
  setOpaque(true);
@@ -3985,14 +4035,15 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   [this](auto ticket,const auto& raw,auto key){return beginGraphTrackDrag(ticket,raw,key);},
   [this](auto key,int value,bool final){updateGraphTrackDrag(key,value,final);},
   [this](auto ticket,const auto& raw,bool redo){return graphTrackHistory(ticket,raw,redo);});
+ dependencyWindow->setAutomaticPreview([this]{browserPreview.cancel();return automaticPreview;});
  dependencyWindow->setGraphPreview(
   [this](auto ticket,const auto& raw){
    collectGraphSoundInput();
    return sy85::studio::soundEditTicketMatches(graphSoundBinding(raw),ticket)&&playAudition(hardwareBrowser.receiveChannel(),60,90);
   },
-  [this](auto ticket,const auto& raw,int note){
+  [this](auto ticket,const auto& raw,int note,int velocity){
    collectGraphSoundInput();
-   return sy85::studio::performanceTicketMatches(graphPerformanceBinding(raw),ticket)&&playAudition(hardwareBrowser.receiveChannel(),note,90);
+   return sy85::studio::performanceTicketMatches(graphPerformanceBinding(raw),ticket)&&playAudition(hardwareBrowser.receiveChannel(),note,velocity);
   },
   [this](auto ticket,const auto& raw,int track){
    collectGraphSoundInput();
