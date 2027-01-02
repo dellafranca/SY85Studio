@@ -82,4 +82,52 @@ int main(int argc,char**argv){
  auto before=nearLimit;assert(!importLibraryBank(nearLimit,bank)&&nearLimit==before);
  lib::Bank invalid{"Invalid",{{Bytes{0xf0},"","","","","",false}}};
  auto original=g;assert(!importLibraryBank(g,invalid)&&g==original);
+ // Contextual assignment: exact browser labels, immutable native backup, one
+ // undo for imported record + assignment, and no aliasing across shared tracks.
+ {
+  Project project;Graph& graph=project.graph;
+  dep::Index empty;Sy85Dependencies resolver(graph,empty);
+  auto originalInst=resolver.importVoice(v);
+  Arrangement arrangement;arrangement.tracks[0]={originalInst,true,1,99};
+  arrangement.tracks[1]={originalInst,true,2,77};
+  project.active=*graph.add("Song",arrangement);
+  GraphDraft d(project);
+  HierarchySelection pick{0,0,-1,Focus::track};
+  std::vector<lib::Bank> banks{bank};
+  const auto context=contextBrowser(HierarchyView(project,pick),false,false,banks);
+  assert(context.kind==BrowserKind::instruments&&context.target==originalInst);
+  auto pfRow=std::find_if(context.choices.begin(),context.choices.end(),[](const auto& row){return row.bank==0&&row.entry==0;});
+  assert(pfRow!=context.choices.end());
+  assert(!d.chooseBrowser(pick,*pfRow,&bank,d.generation()+1));
+  assert(d.project()==project);
+  assert(d.chooseBrowser(pick,*pfRow,&bank,d.generation()));
+  const auto instrument=d.project().graph.get<Arrangement>(project.active)->tracks[0].instrument;
+  assert(instrument!=originalInst&&performanceMixSource(d.project().graph,instrument));
+  assert(d.project().graph.get<Arrangement>(project.active)->tracks[1].instrument==originalInst);
+  assert(d.undo(d.generation()));
+  assert(d.project().graph.nodes()==project.graph.nodes());
+  pick.focus=Focus::layer;
+  const auto voices=contextBrowser(HierarchyView(d.project(),pick),true,false,banks);
+  assert(voices.kind==BrowserKind::voices);
+  auto voiceRow=std::find_if(voices.choices.begin(),voices.choices.end(),[](const auto& row){return row.bank==0&&row.entry==1;});
+  assert(voiceRow!=voices.choices.end());
+  assert(std::none_of(voices.choices.begin(),voices.choices.end(),[](const auto& row){return row.bank==0&&row.entry==0;}));
+  assert(d.chooseBrowser(pick,*voiceRow,&bank,d.generation()));
+  auto branch=HierarchyView(d.project(),pick).branch();
+  assert(branch.instrument!=originalInst&&!soundShared(d.project().graph,branch.sound));
+  assert(d.project().graph.get<Arrangement>(project.active)->tracks[1].instrument==originalInst);
+  pick.focus=Focus::sound;
+  auto waves=contextBrowser(HierarchyView(d.project(),pick),true,false,banks);
+  assert(waves.kind==BrowserKind::waves&&waves.choices.size()==244);
+  auto wave=std::find_if(waves.choices.begin(),waves.choices.end(),[](const auto& row){return !row.current;});
+  assert(wave!=waves.choices.end());auto beforeWave=d.project();
+  assert(d.chooseBrowser(pick,*wave,nullptr,d.generation()));
+  auto selected=HierarchyView(d.project(),pick).branch();
+  assert(selected.sound!=branch.sound);
+  auto staged=soundParameterSource(d.project().graph,selected.sound);assert(staged&&sy85::waves::reference(*staged).number==wave->wave);
+  assert(d.undo(d.generation())&&d.project().graph.nodes()==beforeWave.graph.nodes());
+  assert(d.redo(d.generation()));
+  auto saved=project::encode(d.project());assert(saved&&project::decode(*saved)==d.project());
+ }
+
 }

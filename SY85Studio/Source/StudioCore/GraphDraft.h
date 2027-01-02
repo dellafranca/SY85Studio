@@ -5,6 +5,7 @@
 #include "SoundParameters.h"
 #include "PerformanceParameters.h"
 #include "TrackParameters.h"
+#include "ContextBrowser.h"
 #include <deque>
 #include <string_view>
 
@@ -85,6 +86,69 @@ public:
  bool canRedo()const{return !redo_.empty();}
  bool undo(uint64_t expected){return replay(expected,undo_,redo_,"Undid");}
  bool redo(uint64_t expected){return replay(expected,redo_,undo_,"Redid");}
+ // One browser click is one project transaction, including any required
+ // copy-on-write along the selected branch. Native bank bytes are never written.
+ bool chooseBrowser(HierarchySelection selection,const BrowserChoice& choice,const sy85::library::Bank* bank,uint64_t expected){
+  if(!guard(expected))return false;
+  HierarchyView v(current_,selection);const auto b=v.branch();const auto kind=browserKind(v,true);
+  if(choice.current)return fail("Already selected.");
+  if(kind==BrowserKind::arrangements||(kind==BrowserKind::instruments&&!b.track))
+   return choice.asset&&chooseRoot(choice.asset,expected);
+  return change(expected,"Selected "+choice.name,[&](Graph& g){
+   Id target=choice.asset;
+   if(bank){
+    auto imported=importBrowserRecord(g,*bank,choice.entry);
+    if(!imported)return fail("Patch unavailable or graph limit reached.");
+    target=kind==BrowserKind::voices?g.get<Instrument>(imported)->layers[0].sound:imported;
+   }
+   if(kind==BrowserKind::instruments){
+    const auto* a=g.get<Arrangement>(b.root);
+    if(!a||!b.track||!g.get<Instrument>(target)||target==b.instrument)return fail("Choose a different Instrument.");
+    if(!g.usedBy(target).empty()){auto copy=g.clone(target,g.find(target)->name);if(!copy)return fail("Could not copy Instrument.");target=*copy;}
+    auto revised=*a;revised.tracks[size_t(selection.track)].instrument=target;
+    return replace(g,b.root,revised);
+   }
+   if((kind!=BrowserKind::voices&&kind!=BrowserKind::waves)||!b.layer)return fail("Choose a layer or Sound.");
+   if(kind==BrowserKind::voices&&(!soundParameterSource(g,target)||target==b.sound))return fail("Choose a different backed-up Voice.");
+   if(kind==BrowserKind::waves&&(!soundParameterSource(g,b.sound)||choice.wave<1||choice.wave>244))return fail("No supported preset Voice.");
+   Id instrument=b.instrument;
+   if(g.usedBy(instrument).size()>1){
+    if(!b.track)return fail("Shared Instrument: select its track first.");
+    auto copy=g.clone(instrument,independentName(*g.find(instrument)));
+    if(!copy)return fail("Could not copy Instrument.");
+    auto revised=*g.get<Arrangement>(b.root);revised.tracks[size_t(selection.track)].instrument=*copy;
+    if(!replace(g,b.root,revised))return fail("Could not isolate track.");
+    instrument=*copy;
+   }
+   auto revised=*g.get<Instrument>(instrument);
+   auto& layer=revised.layers[size_t(selection.layer)];
+   if(kind==BrowserKind::waves){
+    auto* raw=soundParameterSource(g,b.sound);Bytes next;
+    try{next=waves::stage(*raw,choice.wave);}catch(const std::exception&){return fail("Unsupported waveform reference.");}
+    if(next==*raw)return fail("Already selected.");
+    Bytes key{next[waves::bankOffset],next[waves::msOffset],next[waves::lsOffset]};
+    Id wave=none;
+    for(const auto& [id,n]:g.nodes())if(n.kind()==Kind::waveform&&n.origin.profile=="SY85"&&n.origin.native==key&&std::get<Waveform>(n.asset).zones.empty()){wave=id;break;}
+    if(!wave){auto added=g.add("P"+waves::number(choice.wave)+" "+std::string(waves::names[choice.wave]),Waveform{},Origin{"SY85","Preset waveform | PCM unavailable",key,true});if(!added)return fail("Could not add waveform.");wave=*added;}
+    auto* sound=g.find(b.sound);auto origin=sound->origin;origin.native=std::move(next);
+    constexpr std::string_view suffix=" | Local waveform edit";
+    origin.locator.resize(std::min(origin.locator.size(),maxText-suffix.size()));origin.locator+=suffix;
+    auto newSound=g.add(sound->name,Sound{wave},std::move(origin));
+    if(!newSound)return fail("Could not copy Sound.");
+    target=*newSound;
+   }
+   if(kind==BrowserKind::voices){
+    if(!g.usedBy(target).empty()){auto copy=g.clone(target,g.find(target)->name);if(!copy)return fail("Could not isolate Voice.");target=*copy;}
+   }
+   layer.sound=target;
+   const auto* n=g.find(instrument);
+   const bool singleVoice=!performanceMixSource(g,instrument)&&selection.layer==0&&
+     std::none_of(revised.layers.begin()+1,revised.layers.end(),[](const Layer& l){return l.sound!=none;});
+   if(singleVoice&&kind==BrowserKind::voices)
+    return g.replace(instrument,n->revision,g.find(target)->name,revised,n->origin)||fail("Invalid assignment.");
+   return replace(g,instrument,revised)||fail("Invalid assignment.");
+  });
+ }
  bool importBank(const sy85::library::Bank& bank,uint64_t expected){
   LibraryImport stats;
   if(!change(expected,"Imported library bank: "+bank.name,[&](Graph& graph){

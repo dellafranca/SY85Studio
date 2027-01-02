@@ -181,7 +181,7 @@ private:
    if(mode==View::tree)heading.setText("Dependency report — Tools to return to graph",juce::dontSendNotification);
    else if(mode==View::allocation)heading.setText("Allocation preview — Tools to return to graph",juce::dontSendNotification);
    else heading.setText(hierarchy.draftActive()?"Offline draft — changes are local":hierarchy.project().active?(pinned?"Saved local snapshot":matchesNativeRoot()?"Current snapshot":"Local snapshot"):"No snapshot",juce::dontSendNotification);
-   allocationView.setVisible(mode==View::allocation);hierarchy.setVisible(mode==View::hierarchy);refreshReadAction();resized();
+   allocationView.setVisible(mode==View::allocation);hierarchy.setVisible(mode==View::hierarchy);refreshReadAction();resized();if(hierarchy.onBrowserChanged)hierarchy.onBrowserChanged();
   }
   void resized()override{
    auto r=getLocalBounds().reduced(12);
@@ -291,6 +291,19 @@ public:
   return true;
  }
  void setWaveStage(std::function<bool(sy85::studio::SoundEditTicket,const sy85::studio::Bytes&,int)> action){panel.hierarchy.onWaveStage=std::move(action);}
+ void setBrowserChanged(std::function<void()> cb){panel.hierarchy.onBrowserChanged=std::move(cb);}
+ sy85::studio::BrowserContext browserContext()const{
+  auto ctx=panel.hierarchy.browserContext();
+  if(panel.mode!=View::hierarchy||previewBusy){ctx.busy=true;if(panel.mode!=View::hierarchy)ctx.notice="Return to the graph to assign."; }
+  return ctx;
+ }
+ juce::String chooseBrowser(const sy85::studio::BrowserContext& ctx,const sy85::studio::BrowserChoice& choice){
+  if(previewBusy||panel.mode!=View::hierarchy)return "Graph unavailable.";
+  return panel.hierarchy.chooseBrowser(ctx,choice);
+ }
+ void browserImport(){if(!previewBusy&&panel.mode==View::hierarchy)panel.hierarchy.browserImport();}
+ void browserSave(){if(!previewBusy&&panel.mode==View::hierarchy)panel.hierarchy.browserSave();}
+ void browserDiscard(){if(!previewBusy&&panel.mode==View::hierarchy)panel.hierarchy.browserDiscard();}
  bool hasDraft()const{return panel.hierarchy.hasDraft();}
  bool graphHistory(bool redo){return panel.hierarchy.graphHistory(redo);}
  bool liveSoundGestureContext()const{return panel.hierarchy.liveSoundGestureContext();}

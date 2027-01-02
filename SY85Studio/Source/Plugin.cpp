@@ -42,6 +42,7 @@
 #include "SongSetupProbe.h"
 #include "SongNavigation.h"
 #include "HardwareBrowser.h"
+#include "ContextBrowserPanel.h"
 #include "HardwareFollow.h"
 #include "SessionVoice.h"
 #include "VoiceReadback.h"
@@ -53,7 +54,7 @@
 #include <atomic>
 #include <tuple>
 // Development branch UI label: numeric binary/plugin identity is unchanged.
-static constexpr char studioDisplayVersion[]="2.0-dev.24";
+static constexpr char studioDisplayVersion[]="2.0-dev.25";
 class Editor;
 class Processor final : public juce::AudioProcessor {
  juce::CriticalSection auditionLock;
@@ -678,6 +679,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
 
  sy85::ui::EffectsPanel voiceEffects;
  sy85::ui::HardwareBrowser hardwareBrowser;
+ ContextBrowserPanel contextBrowser;
  juce::TextButton patchesButton{"Browser"};bool showSlots=true;
  uint64_t slotReadDue=0,seenMidiEpoch=0,readQuarantineUntil=0;bool slotRead=false,pendingPfLoad=false,slotUnconfirmed=false,hardwareRead=false;
  sy85::HardwareFollow hardwareFollow;
@@ -1064,7 +1066,7 @@ class Editor final : public juce::AudioProcessorEditor, private juce::MidiInputC
     auto body=wing.body().reduced(sy85::ui::margin);
     divider.setBounds(isLeft?body.removeFromRight(sy85::ui::dividerWidth):body.removeFromLeft(sy85::ui::dividerWidth));
     surface.setBounds(body);surface.showPlaceholder(false);
-    if(isLeft){hardwareBrowser.setVisible(true);hardwareBrowser.setBounds(surface.getLocalBounds());}
+    if(isLeft){layoutBrowser();}
     else {diagnosticViewport.setVisible(true);diagnosticViewport.setBounds(surface.getLocalBounds());layoutDiagnostics();}
    }
    if(!wing.updateCorners(hwnd,sy85::ui::nativeWingRadius(nativeWidth,mainBounds.getWidth())))
@@ -3846,7 +3848,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  addAndMakeVisible(auditionStart);auditionStart.setEnabled(!processor.audioEffect());addChildComponent(auditionStop);addAndMakeVisible(sampleTools);addAndMakeVisible(modeStatus);modeStatus.setFont(StudioLook::panelFont(15.0f,juce::Font::bold));modeStatus.setJustificationType(juce::Justification::centred);modeStatus.setColour(juce::Label::backgroundColourId,StudioLook::greenPanel());sampleTools.onClick=[this]{showSamplePage(!showSamples);};auditionStart.onClick=[this]{try{if(!sds||sds->state()!=sy85::sds::Session::State::complete){append("Retrieve a sample first");return;}if(!requestedWave || voice.getSize()!=239 || !sy85::matchesManualAssociation(*requestedWave,{static_cast<const uint8_t*>(voice.getData()),voice.getSize()})){append("Retrieve a sample with the intended voice selected first; waveform association is manual");return;}dirty=false;processor.disarmAutomation(true);processor.startAudition(sds->result(),60);syncPanel();append("Native dry sample audition: root 60; approximate cutoff and level; manual sample association; changing waveform stops audition");}catch(const std::exception& e){append(e.what());}};auditionStop.onClick=[this]{dirty=false;processor.stopAudition();append("Hardware audio passthrough restored; receive or send a voice to resume live editing");};sampleNumber.setRange(0,16383,1);sampleDevice.setRange(0,126,1);sampleNumber.setTextValueSuffix(" sample");sampleDevice.setTextValueSuffix(" SDS ID");sampleCancel.setEnabled(false);sampleSave.setEnabled(false);sampleReceive.onClick=[this]{startSds();};sampleCancel.onClick=[this]{cancelSds();append("SDS cancelled");};sampleSave.onClick=[this]{if(sampleWav.empty())return;auto snapshot=sampleWav;chooser=std::make_unique<juce::FileChooser>("Export sample PCM",juce::File{},"*.wav");chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe=juce::Component::SafePointer<Editor>(this),snapshot](const juce::FileChooser& fc){if(!safe||fc.getResult()==juce::File{})return;safe->append(fc.getResult().withFileExtension(".wav").replaceWithData(snapshot.data(),snapshot.size())?"WAV saved":"WAV save failed");});};
  addChildComponent(envelope);addChildComponent(graphButton);addChildComponent(pitchKnobs);
  addChildComponent(patchesButton);
- addChildComponent(browserSurface);browserSurface.addChildComponent(hardwareBrowser);
+ addChildComponent(browserSurface);browserSurface.addChildComponent(hardwareBrowser);browserSurface.addChildComponent(contextBrowser);
  browserSurface.reveal.setButtonText("Show browser");
  browserSurface.reveal.onClick=[this]{showHardwareBrowser();};
  hardwareBrowser.onLoad=[this](sy85::ProgramSelect p){return browseHardwareProgram(p);};hardwareBrowser.onLibrary=[this]{if(!libraryBusy())showLibrarian(true);};
@@ -4001,6 +4003,13 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  }
  voiceEditorButton.setVisible(false);performanceButton.setVisible(false);multiButton.setVisible(false);
  dependencyWindow=std::make_unique<DependencyWorkspace>();
+ dependencyWindow->setBrowserChanged([this]{syncContextBrowser();});
+ contextBrowser.onChoose=[this](const auto& ctx,const auto& choice){if(dependencyWindow&&showGraphWorkspace&&!showLibrary&&!showSamples&&!graphSession.active()){
+   auto message=dependencyWindow->chooseBrowser(ctx,choice);syncContextBrowser();contextBrowser.setNotice(message);
+ }};
+ contextBrowser.onImport=[this]{if(dependencyWindow)dependencyWindow->browserImport();};
+ contextBrowser.onSave=[this]{if(dependencyWindow)dependencyWindow->browserSave();};
+ contextBrowser.onDiscard=[this]{if(dependencyWindow)dependencyWindow->browserDiscard();};
  dependencyWindow->setLibrary(processor.library());
  dependencyWindow->setRefresh([this]{if(dependencyWindow){dependencyWindow->setLibrary(processor.library());refreshGraphSnapshot(true);}});
  dependencyWindow->setEditRoot([this]{openCurrentGraphEditor();});
@@ -4075,7 +4084,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  addAndMakeVisible(patchActions);patchActions.setButtonText("Tools");patchActions.onClick=[this]{showPatchActions();};patchActions.setTooltip("Patch files and optional advanced tools. Select graph objects to edit.");
  for(auto* c:{&request,&send,&import,&save})c->setVisible(false);
  addChildComponent(leftDivider);addChildComponent(rightDivider);
- leftDivider.begin=[this]{leftDragStart=hardwareBrowser.getWidth();};
+ leftDivider.begin=[this]{leftDragStart=browserSurface.getWidth();};
  leftDivider.drag=[this](int delta){const int previous=sy85::ui::contentColumns(processor.workspace).left();processor.workspace.browserWidth=std::clamp(leftDragStart+int(delta/panelScale),sy85::ui::browserMin,sy85::ui::browserMax);fitWings(previous);};
  rightDivider.begin=[this]{rightDragStart=diagnosticViewport.getWidth();};
  rightDivider.drag=[this](int delta){processor.workspace.diagnosticsWidth=std::clamp(rightDragStart-int(delta/panelScale),sy85::ui::diagnosticsMin,sy85::ui::diagnosticsMax);fitWings(sy85::ui::contentColumns(processor.workspace).left());};
@@ -4099,7 +4108,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  setWantsKeyboardFocus(true);addKeyListener(this);
  centreSurface.setWantsKeyboardFocus(true);centreSurface.setMouseClickGrabsKeyboardFocus(true);
  scrollBody.setWantsKeyboardFocus(true);scrollBody.setMouseClickGrabsKeyboardFocus(true);
- hardwareBrowser.setShortcutHints(processor.standalone());hardwareBrowser.addNavigationListener(this);
+ hardwareBrowser.setShortcutHints(processor.standalone());hardwareBrowser.addNavigationListener(this);contextBrowser.addNavigationListener(this);
  #if JUCE_WINDOWS
  if(processor.standalone()){
   browserWing.setWantsKeyboardFocus(true);diagnosticWing.setWantsKeyboardFocus(true);
@@ -4108,7 +4117,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
  #endif
  viewportReady=true;updateRoutingControls();refreshGraphSnapshot(true);resizeForPanels();startTimerHz(10);}
  ~Editor() override{
-  hardwareBrowser.removeNavigationListener(this);removeKeyListener(this);
+  hardwareBrowser.removeNavigationListener(this);contextBrowser.removeNavigationListener(this);removeKeyListener(this);
   #if JUCE_WINDOWS
   browserWing.removeKeyListener(this);diagnosticWing.removeKeyListener(this);
   restoreEmbeddedWings();standalonePaint.detach();
@@ -4200,11 +4209,22 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   if(traceUntil)++resizeEvents;
   if(!batchingWings)layoutWorkspace(false);
  }
+ void layoutBrowser(){
+  const bool context=showGraphWorkspace&&!showLibrary&&!showSamples&&contextBrowser.contextual();
+  hardwareBrowser.setBounds(browserSurface.getLocalBounds());contextBrowser.setBounds(browserSurface.getLocalBounds());
+  hardwareBrowser.setVisible(showSlots&&!context);contextBrowser.setVisible(showSlots&&context);
+ }
+ void syncContextBrowser(){
+  if(dependencyWindow&&showGraphWorkspace&&!showLibrary&&!showSamples)
+   contextBrowser.setContext(dependencyWindow->browserContext());
+  else contextBrowser.setContext({});
+  layoutBrowser();
+ }
  void setSideVisibility(){
   const bool placeholders=processor.workspace.reserveSides;
   browserSurface.showPlaceholder(placeholders&&!showSlots);
   midiSurface.showPlaceholder(placeholders&&!showLog);
-  hardwareBrowser.setVisible(showSlots);leftDivider.setVisible(showSlots);
+  syncContextBrowser();leftDivider.setVisible(showSlots);
   diagnosticViewport.setVisible(showLog);rightDivider.setVisible(showLog);
  }
  void layoutWorkspace(bool wingsOnly){
@@ -4242,7 +4262,7 @@ clear.onClick=[this]{logHistory.clear();logChars=0;logNeedsRebuild=false;log.cle
   midiSurface.setVisible(columns.diagnosticsWidth>0);
   if(columns.browserWidth>0){
    browserSurface.setBounds(browserArea);
-   hardwareBrowser.setBounds(browserSurface.getLocalBounds());
+   layoutBrowser();
    leftDivider.setBounds(leftEdge);
   }
   if(columns.diagnosticsWidth>0){

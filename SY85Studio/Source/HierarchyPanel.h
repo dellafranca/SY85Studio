@@ -24,6 +24,17 @@ class HierarchyPanel final : public juce::Component {
  using Layout=sy85::studio::presentation::WorkspaceLayout;
  std::optional<sy85::studio::GraphDraft> draft;
  sy85::library::Collection librarySnapshot;
+ mutable std::optional<sy85::studio::Bytes> browserArchive;
+ mutable std::vector<sy85::library::Bank> browserBankCache;
+ mutable bool browserBanksValid=false;
+ const auto& contextualBanks()const{
+  if(!browserBanksValid||browserArchive!=view.project().originalV1){
+   browserArchive=view.project().originalV1;
+   browserBankCache=sy85::studio::browserBanks(view.project(),librarySnapshot);
+   browserBanksValid=true;
+  }
+  return browserBankCache;
+ }
  std::optional<Project> source;
  std::optional<sy85::studio::HierarchySelection> sourceSelection;
  std::unique_ptr<juce::FileChooser> fileChooser;
@@ -169,14 +180,14 @@ class HierarchyPanel final : public juce::Component {
    });
  }
  void chooseSyx(){
-  if(!draft||fileBusy)return;
+  if(fileBusy||auditionBusy||!view.project().active)return;
   fileBusy=true;refresh();
   fileChooser=std::make_unique<juce::FileChooser>("Import user-owned SYX bank into offline draft",juce::File{},"*.syx");
   fileChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
    [safe=juce::Component::SafePointer<HierarchyPanel>(this)](const juce::FileChooser& fc){
     if(!safe)return;
     auto f=fc.getResult();safe->fileBusy=false;safe->refresh();
-    if(f==juce::File{}||!safe->draft)return;
+    if(f==juce::File{})return;
     try{
      juce::MemoryBlock data;auto stream=f.createInputStream();
      if(!f.hasFileExtension("syx")||!stream||f.getSize()<=0||f.getSize()>juce::int64(sy85::library::maxBytes)||
@@ -188,7 +199,13 @@ class HierarchyPanel final : public juce::Component {
      if(name.size()>sy85::library::maxName)throw std::runtime_error("File name too long; rename the bank");
      sy85::library::Bank bank{std::move(name),std::move(entries)};
      safe->searchAssets.setText({},false);
-     safe->finishEdit(safe->draft->importBank(bank,safe->draft->generation()));
+     if(safe->draft)safe->finishEdit(safe->draft->importBank(bank,safe->draft->generation()));
+     else{
+      sy85::studio::GraphDraft next(safe->view.project());
+      if(next.importBank(bank,next.generation())){
+       safe->source=safe->view.project();safe->sourceSelection=safe->view.selection();safe->draft.emplace(std::move(next));safe->finishEdit(true);
+      }else safe->status(juce::String(next.message()));
+     }
     }catch(const std::exception& e){
      safe->status("Import failed: "+juce::String(e.what()));
     }
@@ -313,7 +330,7 @@ class HierarchyPanel final : public juce::Component {
  }
  void focus(Focus f){
   if(fileBusy||auditionBusy)return;
-  view.focus(f);selectDefaultInspector(true);refresh();
+  view.focus(f);selectDefaultInspector();refresh();
   if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();
  }
  bool performanceContext()const{
@@ -545,7 +562,7 @@ class HierarchyPanel final : public juce::Component {
   if(fileBusy||auditionBusy)return;
   const auto allowed=sy85::studio::inspectorPages(view);
   if(std::find(allowed.begin(),allowed.end(),page)==allowed.end())return;
-  setInspectorPage(page,true);refresh();
+  setInspectorPage(page);refresh();
   if(soundPopup)soundInspector.grabKeyboardFocus();
  }
  void refreshContextTabs(){
@@ -631,7 +648,7 @@ class HierarchyPanel final : public juce::Component {
     &audition,&soundParameters,&resolveBackup,&assignHeading,&searchAssets,&targets,&assign,&detach,&enable,&edit,&open,&save,&discard,&undo,&redo,&importLibrary,&importSyx})
     c->setVisible(false);
   }
-  resized();if(soundPopup&&soundInspector.isVisible())soundInspector.toFront(false);repaint();
+  resized();if(soundPopup&&soundInspector.isVisible())soundInspector.toFront(false);repaint();if(onBrowserChanged)onBrowserChanged();
  }
  static void wire(juce::Graphics& g,const sy85::studio::presentation::Connector& route,bool selected){
   if(route.size()<2)return;
@@ -657,6 +674,42 @@ class HierarchyPanel final : public juce::Component {
   }
  }
 public:
+ std::function<void()> onBrowserChanged;
+ sy85::studio::BrowserContext browserContext()const{
+  using namespace sy85::studio;
+  if(browserKind(view,draft.has_value())==BrowserKind::native)return {};
+  return contextBrowser(view,draft.has_value(),fileBusy||auditionBusy,contextualBanks());
+ }
+ juce::String chooseBrowser(const sy85::studio::BrowserContext& displayed,const sy85::studio::BrowserChoice& choice){
+  using namespace sy85::studio;
+  if(fileBusy||auditionBusy)return "Please wait for the current operation.";
+  const auto now=browserContext();
+  if(now!=displayed||std::find(now.choices.begin(),now.choices.end(),choice)==now.choices.end())return "Selection changed; choose again.";
+  const auto& banks=contextualBanks();
+  if(choice.bank>=0&&size_t(choice.bank)>=banks.size())return "Bank no longer available.";
+  const auto* bank=choice.bank<0?nullptr:&banks[size_t(choice.bank)];
+  if(!draft){
+   GraphDraft next(view.project());
+   if(!next.chooseBrowser(view.selection(),choice,bank,next.generation()))return juce::String(next.message());
+   source=view.project();sourceSelection=view.selection();draft.emplace(std::move(next));
+  }else if(!draft->chooseBrowser(view.selection(),choice,bank,draft->generation()))return juce::String(draft->message());
+  if(view.project().active!=draft->project().active){view=HierarchyView(draft->project());selectDefaultInspector();} 
+  finishEdit(true);
+  // Only the existing verified temporary Voice audition is permitted.
+  // A Song/Performance is not replaced by a misleading single-Voice preview.
+  if(automaticPreview&&automaticPreview()&&canAuditionNow()&&!view.tracks()&&!performanceInstrument(view)){
+   HierarchyView preview(view.project(),view.selection());preview.focus(Focus::sound);
+   if(auto candidate=voiceAuditionCandidate(preview);!candidate.empty())onAudition(std::move(candidate));
+  }
+  return "Assigned in local draft. No stored bank write.";
+ }
+ void browserImport(){chooseSyx();}
+ void browserSave(){saveDraft();}
+ void browserDiscard(){
+  if(!draft||fileBusy||auditionBusy)return;
+  juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::WarningIcon,"Discard draft?","Discard all local graph changes? Save the draft first if you want to keep them.","Discard","Keep editing",this,
+   juce::ModalCallbackFunction::create([safe=juce::Component::SafePointer<HierarchyPanel>(this)](int result){if(safe&&result&&safe->draft&&!safe->fileBusy&&!safe->auditionBusy){safe->confirmDiscard=true;safe->discardDraft();}}));
+ }
  std::function<void(const Project&,bool)> onDraftChanged;
  std::function<void(sy85::studio::Bytes)> onAudition;
  std::function<bool()> automaticPreview;
@@ -823,11 +876,11 @@ public:
   draftHeading.setText("Draft actions",juce::dontSendNotification);
   for(int i=0;i<int(tracks.size());++i){
    auto& t=tracks[i];t.setWantsKeyboardFocus(true);addAndMakeVisible(t);
-   t.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectTrack(i)){selectDefaultInspector(true);refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
+   t.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectTrack(i)){selectDefaultInspector();refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
   }
   for(int i=0;i<int(layers.size());++i){
    auto& l=layers[i];l.setWantsKeyboardFocus(true);addAndMakeVisible(l);
-   l.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectLayer(i)){selectDefaultInspector(true);refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
+   l.onClick=[this,i]{if(!fileBusy&&!auditionBusy&&view.selectLayer(i)){selectDefaultInspector();refresh();if(soundPopup)soundInspector.grabKeyboardFocus();previewSelection();}};
   }
   zones.onChange=[this]{if(view.selectZone(zones.getSelectedId()-1)){showSoundInspector=showWaveInspector=soundPopup=false;performanceLayer=-2;mixerTrack=-2;refresh();}};
   addAndMakeVisible(zones);
@@ -894,7 +947,7 @@ public:
   const auto target=graphHistoryTarget(fileBusy||auditionBusy||soundInteracting(),draft.has_value(),liveSoundGestureContext()||(performanceInspector.isShowing()&&performanceContext()&&performanceTicket)||(trackInspector.isShowing()&&trackContext()&&trackTicket));
   return target!=GraphHistoryTarget::none&&soundHistory(redoAction);
  }
- void setLibrary(const sy85::library::Collection& library){if(!fileBusy){librarySnapshot=library;refresh();}}
+ void setLibrary(const sy85::library::Collection& library){if(!fileBusy){librarySnapshot=library;browserBanksValid=false;refresh();}}
  juce::String report()const{
   auto report=juce::String(view.inspectorText());
   if(draft)report=report.replace("Read-only hierarchy snapshot","OFFLINE graph draft - not hardware state");
